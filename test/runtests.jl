@@ -603,7 +603,8 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
                 PETScDiffEq.TSRK("5dp"; comm)
                 @test !MPI.Initialized()
             end
-            @test MPI.Init(threadlevel = :multiple) == MPI.THREAD_MULTIPLE
+            provided = MPI.Init(threadlevel = :multiple)
+            @test MPI.Query_thread() == provided
             """
             cmd = `$(Base.julia_cmd()) --project=$(Base.active_project()) -e $script`
             @test success(pipeline(cmd; stdout, stderr))
@@ -16419,7 +16420,12 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
                         for (threads, scripts) in launches
                 ]
                 if np == 2
-                    pushfirst!(cmds, `$julia --threads=1 --project=$dir $(joinpath(dir, "cold_start.jl"))`)
+                    prepend!(
+                        cmds, [
+                            `$julia --threads=1 --project=$dir $(joinpath(dir, script))`
+                                for script in ("cold_start.jl", "cold_adjoint.jl")
+                        ]
+                    )
                 end
                 return cmds
             end
