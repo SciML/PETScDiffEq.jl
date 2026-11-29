@@ -50,8 +50,8 @@ _start_du(prob, u0) =
 # `valp` is what the problem's initialization hooks read: the problem, or the integrator.
 # A DAE's `du0` ends as the derivative paired with the initialized `u0`.
 function _initialize!(
-        u0, prob, valp, init, f, jac, pl, comm, t0, tf, abstol, reltol, dt, dtmax,
-        du0 = _start_du(prob, u0),
+        u0, prob, valp, init, f, @nospecialize(jac), pl, comm, t0, tf, abstol, reltol, dt,
+        dtmax, du0 = _start_du(prob, u0),
     )
     init = _resolve_init(init, prob.f)
     init isa SciMLBase.NoInit && return prob.p, true
@@ -158,7 +158,8 @@ end
 
 # `f` and `jac` are the user's in-place functions, in user time.
 function _consistent!(
-        u0::Vector{S}, du0, prob, init, f, jac, pl, comm, t0, tf, abstol, dt, dtmax,
+        u0::Vector{S}, du0, prob, init, f, @nospecialize(jac), pl, comm, t0, tf, abstol, dt,
+        dtmax,
     ) where {S}
     is_dae = prob isa SciMLBase.AbstractDAEProblem
     mass = is_dae ? nothing : _mass_of(prob)
