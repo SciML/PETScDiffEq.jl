@@ -917,6 +917,13 @@ end
 _distributed(alg::AnyPETScTS) = alg.comm != MPI.COMM_SELF
 _alg_dm(alg) = hasproperty(alg, :dm) ? alg.dm : nothing
 
+function _reduction_comm(alg)
+    _distributed(alg) || return nothing
+    # The first reduction over `comm` runs before PETSc.initialize would start MPI.
+    MPI.Initialized() || MPI.Init()
+    return alg.comm
+end
+
 _everywhere(::Nothing, b::Bool) = b
 _everywhere(comm::MPI.Comm, b::Bool) = MPI.Allreduce(b, &, comm)
 _anywhere(::Nothing, b::Bool) = b
@@ -1021,8 +1028,6 @@ function _dm_comm(dm)
 end
 
 function _alg_comm(comm, dm)
-    # The first reduction over `comm` runs before PETSc.initialize would start MPI.
-    comm === nothing || MPI.Initialized() || MPI.Init()
     dm === nothing && return something(comm, MPI.COMM_SELF)
     dm isa LibPETSc.AbstractPetscDM || throw(
         ArgumentError(
@@ -6424,7 +6429,7 @@ function _setup_problem(
     dt_given = dt !== nothing
     is_split = prob.f isa SciMLBase.SplitFunction
     is_dae = prob isa SciMLBase.AbstractDAEProblem
-    comm = _distributed(alg) ? alg.comm : nothing
+    comm = _reduction_comm(alg)
     shape === nothing || _refuse_shaped(is_dae, comm, _alg_dm(alg))
     # Each rank has its own mass matrix, so one rank alone can refuse it.
     mass_matrix = is_dae ? nothing : _checked_everywhere(() -> _mass_of(prob), comm)

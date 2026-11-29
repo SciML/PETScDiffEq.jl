@@ -1382,7 +1382,7 @@ function _discrete_adjoint_unlocked(
         g = nothing, dgdu_continuous = nothing, dgdp_continuous = nothing, kwargs...,
     )
     dm = _alg_dm(alg)
-    comm = _distributed(alg) ? alg.comm : nothing
+    comm = _reduction_comm(alg)
     solve_kwargs, has_p, skip_start = _checked_everywhere(comm) do
         given = _adjoint_solve_kwargs(prob, kwargs)
         _overrides(get(given, :initializealg, DiffEqBase.DefaultInit()), prob.f) && throw(
