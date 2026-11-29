@@ -594,6 +594,37 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
         """
         cmd = `$(Base.julia_cmd()) --project=$(Base.active_project()) -e $script`
         @test success(pipeline(cmd; stdout = devnull, stderr = devnull))
+
+        @testset "an algorithm constructor leaves MPI thread initialization to the caller" begin
+            script = """
+            using PETScDiffEq, MPI, Test
+            @test !MPI.Initialized()
+            for comm in (MPI.COMM_SELF, MPI.COMM_WORLD)
+                PETScDiffEq.TSRK("5dp"; comm)
+                @test !MPI.Initialized()
+            end
+            provided = MPI.Init(threadlevel = :multiple)
+            @test MPI.Query_thread() == provided
+            """
+            cmd = `$(Base.julia_cmd()) --project=$(Base.active_project()) -e $script`
+            @test success(pipeline(cmd; stdout, stderr))
+        end
+
+        @testset "a comm solve before MPI.Init" begin
+            script = """
+            using PETScDiffEq, SciMLBase, MPI, Test
+            @test !MPI.Initialized()
+            alg = PETScDiffEq.TSRK("5dp"; comm = MPI.COMM_WORLD)
+            @test !MPI.Initialized()
+            prob = SciMLBase.ODEProblem((du, u, p, t) -> (du .= -u), [1.0, 2.0], (0.0, 1.0))
+            sol = SciMLBase.solve(prob, alg; abstol = 1e-10, reltol = 1e-10)
+            @test sol.t[end] == 1.0
+            @test sol.u[end] ≈ prob.u0 .* exp(-1.0) atol = 1e-9
+            println(sol.retcode, " ", MPI.Initialized())
+            """
+            cmd = `$(Base.julia_cmd()) --project=$(Base.active_project()) -e $script`
+            @test readlines(pipeline(cmd; stderr)) == ["Success true"]
+        end
     end
 
     @testset "a solve nested in a quiet one prints what it would print alone" begin
@@ -16383,8 +16414,22 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
                 (1, ["dm.jl", "types.jl", "second_order.jl", "exit.jl"]),
                 (2, ["ensemble.jl"]),
             )
-            for np in rank_counts, (threads, scripts) in launches
-                rank_cmd = `$julia --threads=$threads --project=$dir $(joinpath(dir, "all.jl")) $scripts`
+            function rank_commands(np)
+                cmds = [
+                    `$julia --threads=$threads --project=$dir $(joinpath(dir, "all.jl")) $scripts`
+                        for (threads, scripts) in launches
+                ]
+                if np == 2
+                    prepend!(
+                        cmds, [
+                            `$julia --threads=1 --project=$dir $(joinpath(dir, script))`
+                                for script in ("cold_start.jl", "cold_adjoint.jl")
+                        ]
+                    )
+                end
+                return cmds
+            end
+            for np in rank_counts, rank_cmd in rank_commands(np)
                 cmd = `$(MPI.mpiexec()) -n $np $rank_cmd`
                 proc = run(pipeline(cmd; stdout, stderr); wait = false)
                 # A rank left waiting in a collective hangs rather than fails, and a rank
