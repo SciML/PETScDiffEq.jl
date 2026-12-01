@@ -699,6 +699,12 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             SciMLBase.solve(dae, PETScDiffEq.TSDAE())
         end
         """
+        oop = """
+        for p in (SciMLBase.NullParameters(), [1.0])
+            oop = SciMLBase.ODEProblem((u, p, t) -> -u, [1.0], (0.0, 1.0), p)
+            SciMLBase.solve(oop, PETScDiffEq.TSRK())
+        end
+        """
         # Coverage turns off the native code in package images.
         flags = `--code-coverage=none --track-allocation=none --pkgimages=yes`
         function trace_count(solves)
@@ -713,6 +719,7 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
         @test trace_count(rk) < 15
         @test trace_count(rosw) < 20
         @test trace_count(dae) < 30
+        @test trace_count(oop) < 15
     end
 
     @testset "precompile workload" begin
@@ -8411,6 +8418,63 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
                 )
                 @test a.t == b.t && a.u == b.u && a.stats.njacs == b.stats.njacs > 0
             end
+        end
+
+        @testset "an out-of-place f leaves its type out of the solver's too" begin
+            f(u, p, t) = -p[1] .* u
+            g(u, p, t) = -2 .* p[1] .* u
+            problem(f, span = (0.0, 1.0)) = SciMLBase.ODEProblem(f, [1.0, 0.5], span, [1.0])
+            full(S) = SciMLBase.ODEFunction{false, S}(f)
+            for alg in (PETScDiffEq.TSRK(), PETScDiffEq.TSRosW())
+                fixed(prob) = PETScDiffEq._with_fixed_f(prob, alg)
+                ctx(args...) = SciMLBase.init(fixed(problem(args...)), alg).h.ctx
+                @test typeof(ctx(f)) === typeof(ctx(g))
+                for c in (
+                        ctx(full(SciMLBase.NoSpecialize)), ctx(full(SciMLBase.FullSpecialize)),
+                        ctx(f, (0.0f0, 1.0f0)),
+                    )
+                    @test !(c.f! isa PETScDiffEq.FixedF)
+                end
+                for span in ((0.0, 1.0), (1.0, 0.5))
+                    a, b = (
+                        SciMLBase.solve(problem(h, span), alg)
+                            for h in (f, full(SciMLBase.FullSpecialize))
+                    )
+                    @test a.t == b.t && a.u == b.u && a.stats.nf == b.stats.nf
+                end
+                reused = PETScDiffEq.reusing() do
+                    [SciMLBase.solve(problem(h), alg).u for h in (f, g, f)]
+                end
+                @test reused[1] == reused[3] != reused[2]
+            end
+            # `solve` gives the caller's `f` back.
+            alg = PETScDiffEq.TSRK()
+            given = problem(f)
+            sol = SciMLBase.solve(given, alg)
+            @test sol.prob.f === given.f
+            integ = SciMLBase.init(given, alg)
+            @test integ.f.f === f && SciMLBase.solve!(integ).prob.f.f === f
+            seen = Ref{Any}(nothing)
+            cb = SciMLBase.DiscreteCallback((u, t, i) -> true, i -> (seen[] = i.f.f; nothing))
+            SciMLBase.solve(given, alg; callback = cb)
+            @test seen[] === f
+            remade = SciMLBase.solve(SciMLBase.remake(sol.prob; p = (1.0, "a")), alg)
+            @test remade.t == sol.t && remade.u == sol.u
+            @test SciMLBase.solve(deepcopy(sol.prob), alg).u == sol.u
+            @test_throws "returned 1-element Vector" SciMLBase.solve(
+                problem((u, p, t) -> [1.0]), alg,
+            )
+            # Initialization hooks are handed the caller's `f` too.
+            hooked = Any[]
+            see(valp) = (push!(hooked, valp.f.f); nothing)
+            data = SciMLBase.OverrideInitData(
+                SciMLBase.NonlinearProblem((z, x, q) -> (z .= x .- 1; nothing), [0.0]),
+                (iprob, valp) -> see(valp), z -> [1.0, 0.5],
+                (valp, z) -> (see(valp); [z.u[1]]),
+            )
+            h = SciMLBase.ODEFunction{false}(f; initialization_data = data)
+            @test SciMLBase.solve(problem(h), alg).u == sol.u
+            @test length(hooked) >= 2 && all(g -> g === f, hooked)
         end
 
         @testset "a sparse prototype is coloured" begin
