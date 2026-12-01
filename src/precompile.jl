@@ -65,6 +65,11 @@ function _run_workload()
             SciMLBase.DAEProblem(_wl_residual!, -u0, u0, tspan; differential_vars = [true, true]),
             TSDAE(),
         )
+        SciMLBase.solve(
+            SciMLBase.DAEProblem(
+                _wl_residual!, -u0, u0, tspan, [1.0]; differential_vars = [true, true],
+            ), TSDAE(),
+        )
         sparse_f = SciMLBase.ODEFunction(
             _wl_decay!; jac_prototype = SparseArrays.sparse([1, 2, 2], [1, 1, 2], ones(3)),
         )
