@@ -9454,6 +9454,10 @@ function _reuse!(
     return true
 end
 
+# As in OrdinaryDiffEq, a restart writes into the arrays the integrator holds, which callers
+# may keep.
+_refill(old, new) = typeof(old) === typeof(new) && size(old) == size(new) ? copyto!(old, new) : new
+
 function _reinit_unlocked(
         integ::PETScIntegrator, u0 = integ.prob.u0;
         reset_dt = nothing, reinit_cache = true,
@@ -9557,12 +9561,12 @@ function _reinit_unlocked(
         setfield!(integ, :p, convert(fieldtype(typeof(integ), :p), h.ctx.p))
         integ.prob = _with_p(integ.prob, integ.p)
     end
-    integ.u = _integ_state(h.ctx, h.u0)
-    integ.uprev = _integ_state(h.ctx, h.u0)
+    integ.u = _refill(integ.u, _integ_state(h.ctx, h.u0))
+    integ.uprev = _refill(integ.uprev, _integ_state(h.ctx, h.u0))
     integ.f = integ.prob.f
-    integ.ucache = _integ_state(h.ctx, h.u0)
-    integ.tmp1 = _integ_state(h.ctx, h.u0, similar)
-    integ.tmp2 = _integ_state(h.ctx, h.u0, similar)
+    integ.ucache = _refill(integ.ucache, _integ_state(h.ctx, h.u0))
+    integ.tmp1 = _refill(integ.tmp1, _integ_state(h.ctx, h.u0, similar))
+    integ.tmp2 = _refill(integ.tmp2, _integ_state(h.ctx, h.u0, similar))
     integ.tdir = h.tdir
     integ.t = _user_t(h.tdir, h.t0)
     integ.tprev = _user_t(h.tdir, h.t0)
