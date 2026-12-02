@@ -1,7 +1,7 @@
 # Limitations
 
-A `DynamicalODEProblem` or `SecondOrderODEProblem` runs distributed over a `comm`, in a solve
-and under `PETScAdjoint`, but not with a `dm`. PETSc TS is built for large
+A `DynamicalODEProblem` or `SecondOrderODEProblem` runs distributed over a `comm` or with a
+`dm`, and under `PETScAdjoint` over a `comm` but not with a `dm`. PETSc TS is built for large
 distributed problems, and reaching it from the SciML interface is what this package is for;
 use OrdinaryDiffEq.jl for serial problems where it applies.
 
@@ -10,8 +10,9 @@ An array-shaped `u0` is taken for an `ODEProblem` and a `SplitODEProblem` on
 need the state as a vector and raise an `ArgumentError` that says so: pass `vec(u0)` and
 reshape it inside the problem's functions. A `u0` of another vector type, such as a
 `ComponentArray` or, with StaticArrays loaded, an `SVector`, keeps its type wherever an array-shaped one is taken, `PETScAdjoint`
-included, and is stepped and given back as a `Vector` in a `DAEProblem` or a solve on
-another `comm` or with a `dm`. A `DynamicalODEProblem` or `SecondOrderODEProblem` takes
+included, and is stepped and given back as a `Vector` in a solve on another `comm` or with
+a `dm`. A `ComponentArray` is given back as a `Vector` from a `DAEProblem` too, and an
+`SVector` cannot be a `DAEProblem`'s state, since the residual must be in place. A `DynamicalODEProblem` or `SecondOrderODEProblem` takes
 vectors for its velocity and position.
 
 On 32-bit Julia, use Julia 1.10, or add `PETSc_jll = "~3.22"` to your own compat: PETSc_jll
