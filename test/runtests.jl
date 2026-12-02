@@ -3517,6 +3517,16 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             @test_throws "2 zero rows and 1 zero columns" SciMLBase.solve(
                 skew, PETScDiffEq.TSImplicit("bdf"); initializealg = brown,
             )
+            for (atol, what) in ((NaN, "NaN"), (-1.0, "negative"))
+                init = DiffEqBase.BrownFullBasicInit(; abstol = atol)
+                msg = "`BrownFullBasicInit`'s `abstol` is $what"
+                @test_throws msg SciMLBase.solve(
+                    mass(bad), PETScDiffEq.TSImplicit("bdf"); initializealg = init,
+                )
+                @test_throws msg SciMLBase.solve(
+                    dae(bad, zeros(3)), PETScDiffEq.TSDAE(); initializealg = init,
+                )
+            end
         end
 
         @testset "both solve on a communicator of one rank" begin

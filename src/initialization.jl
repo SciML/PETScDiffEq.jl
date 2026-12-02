@@ -180,6 +180,12 @@ function _consistent!(
     init isa SciMLBase.CheckInit || init.nlsolve === nothing || throw(
         ArgumentError("PETScDiffEq solves `$name` with PETSc's SNES and takes no `nlsolve`"),
     )
+    # SNESSetTolerances refuses NaN and reads -1 and -2 as PETSC_DETERMINE and PETSC_CURRENT.
+    if init isa DiffEqBase.BrownFullBasicInit
+        isnan(init.abstol) && throw(ArgumentError("`BrownFullBasicInit`'s `abstol` is NaN"))
+        init.abstol < 0 &&
+            throw(ArgumentError("`BrownFullBasicInit`'s `abstol` is negative"))
+    end
     r = similar(u0)
     _checked_everywhere(comm) do
         is_dae ? f(r, du0, u0, prob.p, t0) : f(r, u0, prob.p, t0)
