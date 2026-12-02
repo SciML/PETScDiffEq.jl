@@ -7946,7 +7946,7 @@ function _setopt_unlocked(o::PETScIntegratorOpts{H, R}, name::Symbol, v) where {
     name === :dtmax && isnan(v) && throw(ArgumentError("`dtmax` is NaN"))
     name === :dtmax && iszero(v) && throw(ArgumentError("`dtmax` is zero"))
     changed = name === :adaptive && v != getfield(o, :adaptive)
-    changed && h !== nothing && !h.destroyed && _check_live_adaptive(h)
+    changed && h !== nothing && !h.destroyed && _check_live_adaptive(h, v)
     setfield!(
         o, name, name in (:dtmin, :dtmax) ? R(v) : name === :maxiters ? _step_limit(v) : v,
     )
@@ -7991,11 +7991,12 @@ end
 Base.setproperty!(o::PETScIntegratorOpts, name::Symbol, v) =
     _locked(() -> _setopt_unlocked(o, name, v))
 
-function _check_live_adaptive(h::TSHandles)
+function _check_live_adaptive(h::TSHandles, adaptive)
     pl, ctx = h.petsclib, h.ctx
     adapts = ctx.adapts
-    adapts === false && return nothing
-    why = adapts === nothing ? "PETScDiffEq does not know whether `$(ctx.alg_name)` has an " *
+    adapts === false && !adaptive && return nothing
+    why = adapts === false ? "`$(ctx.alg_name)` has no embedded error estimate in PETSc" :
+        adapts === nothing ? "PETScDiffEq does not know whether `$(ctx.alg_name)` has an " *
         "error estimate" :
         ctx.alg_name == "alpha2" ? "`alpha2` sets up its error estimate when it starts" :
         any(s -> _names_option(s, "ts_adapt_type"), h.user_options) ?
@@ -8083,7 +8084,8 @@ carries the options OrdinaryDiffEq's integrator exposes where PETSc has them. As
 `maxiters`, `save_everystep`, `save_start`, `save_end`, `save_discretes`, `unstable_check`,
 `isoutofdomain`, `dtmin` or `adaptive` takes effect at once, a fixed step going on at the
 step PETSc proposed last. `adaptive` raises an `ArgumentError` for `TSAlpha2`, a `TSGeneric`
-type PETScDiffEq does not know, or options that pick `-ts_adapt_type`. `tstops` and `saveat`
+type PETScDiffEq does not know, or options that pick `-ts_adapt_type`, and `adaptive = true`
+does for a method with no error estimate, such as `TSRK("4")`. `tstops` and `saveat`
 are the live queues keyed by `tdir * t`, with `saveat` keeping the times already passed;
 `unstable_check` and `isoutofdomain` are `nothing` unless given; `dense`, `save_idxs`,
 `calck`, `internalnorm`, `callback` and `force_dtmin` are fixed at `init`.
