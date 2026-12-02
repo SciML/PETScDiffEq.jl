@@ -8519,6 +8519,15 @@ function _change_t_unlocked(
     ) where {T}
     t = oftype(integ.t, t)
     integ.finished && return _change_t_finished!(integ, t, T)
+    # As in OrdinaryDiffEq, only `Val{true}` drops the saved points past `t`.
+    ts = integ.h.ctx.ts
+    T || isempty(ts) || integ.tdir * t >= ts[end] || throw(
+        ArgumentError(
+            "cannot change t to $t, the solution already holds a point at " *
+                "$(_user_t(integ.tdir, ts[end])); moving the integrator behind a saved point " *
+                "would leave the saved times out of order, unless `Val{true}` drops them",
+        ),
+    )
     copyto!(integ.u, _state_at(integ, t))
     integ.t = t
     integ.dt = integ.t - integ.tprev
