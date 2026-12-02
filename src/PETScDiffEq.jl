@@ -6361,11 +6361,12 @@ function _save_plan(R, t0, tf, tdir, saveat, save_everystep, save_start, save_en
         save_end, save_everystep || no_saveat || saveat isa Number || any(at_end, saveat_times),
     )
     save_on || empty!(saveat_times)
-    save_start || filter!(!at_start, saveat_times)
+    # OrdinaryDiffEq drops and merges only t0 and tf themselves, not times a few ulps away.
+    save_start || filter!(!=(t0), saveat_times)
     # OrdinaryDiffEq saves t0 once however often saveat lists it.
-    nstart = count(at_start, saveat_times)
-    nstart > 1 && deleteat!(saveat_times, 1:(nstart - 1))
-    save_end || filter!(!at_end, saveat_times)
+    copies = findall(==(t0), saveat_times)
+    length(copies) > 1 && deleteat!(saveat_times, copies[2:end])
+    save_end || filter!(!=(tf), saveat_times)
     return saveat_times, save_everystep, save_start, save_end, end_saveat, bound
 end
 
@@ -7238,13 +7239,15 @@ function _assemble(
     end
     # A zero span's point at tf is its start, which save_start keeps.
     # A callback's own saves at tf stay, as only the step's end point is dropped.
+    # A saveat time a few ulps from t0 or tf is saved at that time, so it is not the step's.
     if !h.save_end && t0 != tf && !isempty(ctx.ts) && abs(ctx.ts[end] - tf) <= tol &&
-            length(ctx.ts) != ctx.kept
+            length(ctx.ts) != ctx.kept && !insorted(ctx.ts[end], ctx.saveat)
         pop!(ctx.ts)
         pop!(ctx.us)
         ctx.dense && pop!(ctx.dus)
     end
-    if !h.save_start && length(ctx.ts) > 1 && abs(ctx.ts[1] - t0) <= _near(t0, ctx.tbound)
+    if !h.save_start && length(ctx.ts) > 1 &&
+            abs(ctx.ts[1] - t0) <= _near(t0, ctx.tbound) && !insorted(ctx.ts[1], ctx.saveat)
         popfirst!(ctx.ts)
         popfirst!(ctx.us)
         ctx.dense && popfirst!(ctx.dus)

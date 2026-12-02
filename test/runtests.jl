@@ -9462,6 +9462,26 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             end
         end
 
+        @testset "saveat times a few ulps from t0 or tf are saved, as in OrdinaryDiffEq" begin
+            ramp!(du, u, p, t) = (du[1] = 1.0; nothing)
+            for (tspan, saveat, kw, want) in (
+                    ((0.0, 1.0), [0.0, 1.0e-17, 0.5], (;), [0.0, 1.0e-17, 0.5]),
+                    ((0.0, 1.0), [0.0, 1.0e-17, 0.5], (; save_start = false), [1.0e-17, 0.5]),
+                    ((0.0, 1.0), [0.5, 1 - 1.0e-15, 1.0], (; save_end = false), [0.5, 1 - 1.0e-15]),
+                    ((1.0, 0.0), [0.5, 1 - 1.0e-16, 1.0], (;), [1.0, 1 - 1.0e-16, 0.5]),
+                    (
+                        (1.0e6, 1.0e6 + 1), [1.0e6, 1.0e6 + 1.0e-8, 1.0e6 + 0.5], (;),
+                        [1.0e6, 1.0e6 + 1.0e-8, 1.0e6 + 0.5],
+                    ),
+                )
+                ramp = SciMLBase.ODEProblem(ramp!, [0.0], tspan)
+                dt = 0.25 * sign(tspan[2] - tspan[1])
+                @test SciMLBase.solve(ramp, alg; dt, saveat, kw...).t == want
+                integ = SciMLBase.init(ramp, alg; dt, saveat, kw...)
+                @test SciMLBase.solve!(integ).t == want
+            end
+        end
+
         @testset "the saving flags combine as in OrdinaryDiffEq" begin
             both = SciMLBase.solve(
                 prob, alg; dt = 0.25, saveat = [0.3], save_everystep = true, tstops = [0.5],
