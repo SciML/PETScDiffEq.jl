@@ -5580,6 +5580,19 @@ function _check_tol(tol, n, name)
     return nothing
 end
 
+# PETSc's error norm leaves out a component whose tolerances are both zero, so every step passes.
+function _check_tol_pair(abstol, reltol)
+    (abstol === nothing || reltol === nothing) && return nothing
+    any(iszero, abstol .+ reltol) && throw(
+        ArgumentError(
+            "`abstol` and `reltol` are both zero" *
+                (abstol isa Number && reltol isa Number ? "" : " for a component") *
+                ", which turns off error control; give a positive tolerance",
+        ),
+    )
+    return nothing
+end
+
 function _set_tolerances!(h::TSHandles{<:Any, <:Any, R}, abstol, reltol) where {R}
     pl, n = h.petsclib, length(h.u0)
     if h.solution !== nothing
@@ -6598,6 +6611,7 @@ function _setup_problem(
     _checked_everywhere(comm) do
         _check_tol(abstol, n, "abstol")
         _check_tol(reltol, n, "reltol")
+        _check_tol_pair(abstol, reltol)
     end
     options = vcat(alg.petsc_options, extra_options)
     abstol = _option_tol(options, "ts_atol", abstol)
@@ -7941,8 +7955,11 @@ function _setopt_unlocked(o::PETScIntegratorOpts{H, R}, name::Symbol, v) where {
         ArgumentError("`$name` cannot change on a live integrator; pass it to `init`"),
     )
     name in (:abstol, :reltol) && (v = _flat_tol(v, _state_size(h), name))
-    name in (:abstol, :reltol) &&
-        _checked_everywhere(() -> _check_tol(v, length(h.u0), name), h.ctx.comm)
+    name in (:abstol, :reltol) && _checked_everywhere(h.ctx.comm) do
+        _check_tol(v, length(h.u0), name)
+        other = getfield(o, name === :abstol ? :reltol : :abstol)
+        name === :abstol ? _check_tol_pair(v, other) : _check_tol_pair(other, v)
+    end
     name === :dtmax && isnan(v) && throw(ArgumentError("`dtmax` is NaN"))
     name === :dtmax && iszero(v) && throw(ArgumentError("`dtmax` is zero"))
     changed = name === :adaptive && v != getfield(o, :adaptive)
@@ -9200,6 +9217,7 @@ function _take_written_tolerances!(integ::PETScIntegrator)
     _checked_everywhere(h.ctx.comm) do
         _check_tol(abstol, length(h.u0), :abstol)
         _check_tol(reltol, length(h.u0), :reltol)
+        _check_tol_pair(abstol, reltol)
     end
     _set_tolerances!(h, abstol, reltol)
     return nothing
