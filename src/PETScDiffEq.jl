@@ -8823,7 +8823,10 @@ function _find_event(integ::PETScIntegrator, cb, k::Int)
         crossed = [i for i in 1:m if _is_event(s0[i], sk[i], cb)]
         isempty(crossed) || return (t1, _crossing(cb, s0, crossed, m))
         # As DiffEqBase does, the interpolation points are looked at only without a crossing
-        # between the ends, and the event is the first point past a sign change.
+        # between the ends, and the event is the first point past a sign change. A type
+        # with no state between step ends has only the ends to compare.
+        h = integ.h
+        h.ctx.hermite || _petsc_interpolate!(h.ctx, h.ts, t1) !== nothing || return nothing
         n = cb.interp_points
         for k in 1:(n - 2)
             tk = t0 + (t1 - t0) * oftype(t0, k / (n - 1))
