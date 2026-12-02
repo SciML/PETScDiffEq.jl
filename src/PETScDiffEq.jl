@@ -7943,7 +7943,7 @@ function _setopt_unlocked(o::PETScIntegratorOpts{H, R}, name::Symbol, v) where {
     name in (:abstol, :reltol) && (v = _flat_tol(v, _state_size(h), name))
     name in (:abstol, :reltol) &&
         _checked_everywhere(() -> _check_tol(v, length(h.u0), name), h.ctx.comm)
-    name === :dtmax && isnan(v) && throw(ArgumentError("`dtmax` is NaN"))
+    name in (:dtmin, :dtmax) && isnan(v) && throw(ArgumentError("`$name` is NaN"))
     name === :dtmax && iszero(v) && throw(ArgumentError("`dtmax` is zero"))
     changed = name === :adaptive && v != getfield(o, :adaptive)
     changed && h !== nothing && !h.destroyed && _check_live_adaptive(h)
