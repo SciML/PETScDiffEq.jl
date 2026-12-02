@@ -2706,7 +2706,7 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
     end
 
     @testset "PETSc types this package cannot drive are refused" begin
-        for t in ("alpha2", "basicsymplectic", "discgrad", "eimex", "mimex", "mprk", "pseudo")
+        for t in ("alpha2", "basicsymplectic", "discgrad", "mimex", "mprk", "pseudo")
             @test_throws ArgumentError PETScDiffEq.TSGeneric(t)
             @test_throws ArgumentError PETScDiffEq.TSGeneric(t; explicit = true)
             why = "PETScDiffEq cannot drive `$t`"
@@ -2724,6 +2724,28 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             @test PETScDiffEq.TSGeneric(t).ts_type == t
         end
         @test_throws "`irk` is an implicit PETSc type" PETScDiffEq.TSGeneric("irk"; explicit = true)
+    end
+
+    @testset "eimex runs on the implicit residual alone" begin
+        f!(du, u, p, t) = (du .= -u .^ 2; nothing)
+        prob = SciMLBase.ODEProblem(f!, [1.0, 2.0], (0.0, 2.0))
+        alg = PETScDiffEq.TSGeneric("eimex", ["-ts_eimex_max_rows", "3"])
+        errs = [
+            norm(SciMLBase.solve(prob, alg; dt, adaptive = false).u[end] - [1 / 3, 2 / 5], Inf)
+                for dt in (0.125, 0.0625)
+        ]
+        @test log2(errs[1] / errs[2]) > 2.5
+        why = "`eimex` is an implicit PETSc type and integrates to zero"
+        for alg in (
+                PETScDiffEq.TSGeneric("eimex"; explicit = true),
+                PETScDiffEq.TSRK("4", ["-ts_type", "eimex"]),
+            )
+            @test_throws why SciMLBase.solve(prob, alg; dt = 0.125, adaptive = false)
+        end
+        @test SciMLBase.solve(
+            prob, PETScDiffEq.TSImplicit("beuler", ["-ts_type", "eimex"]); dt = 0.125,
+            adaptive = false,
+        ).retcode == SciMLBase.ReturnCode.Success
     end
 
     @testset "glle, which PETSc runs only as a whole solve" begin
@@ -2778,7 +2800,7 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
     @testset "the same types are refused when an option selects them" begin
         prob = SciMLBase.ODEProblem(decay!, [1.0], (0.0, 1.0))
         solve_at(alg; kw...) = SciMLBase.solve(prob, alg; dt = 0.1, adaptive = false, kw...)
-        for t in ("alpha2", "basicsymplectic", "discgrad", "eimex", "mimex", "mprk", "pseudo"), alg in (
+        for t in ("alpha2", "basicsymplectic", "discgrad", "mimex", "mprk", "pseudo"), alg in (
                     PETScDiffEq.TSImplicit("beuler", ["-ts_type", t]),
                     PETScDiffEq.TSRK("4", ["-ts_type=$t"]),
                     PETScDiffEq.TSGeneric("glee", ["-TS_TYPE", t]; explicit = true),
