@@ -7143,6 +7143,33 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             @test abs(hits[1] - 0.7) < 1.0e-8
         end
 
+        @testset "rootfind = NoRootFind looks at interp_points as OrdinaryDiffEq does" begin
+            ramp = SciMLBase.ODEProblem((du, u, p, t) -> (du .= 1.0), [0.0], (0.0, 1.0))
+            twice(a, b) = (u, t, integ) -> (t - a) * (t - b)
+            for (cond, points, dt) in (
+                    (twice(0.25, 0.75), 21, 1.0), (twice(0.26, 0.74), 21, 1.0),
+                    (twice(0.26, 0.74), 5, 1.0), (twice(0.26, 0.74), 2, 1.0),
+                    ((u, t, integ) -> t - 0.26, 5, 1.0), (twice(0.6, 0.9), 11, 0.5),
+                )
+                cb = SciMLBase.ContinuousCallback(
+                    cond, SciMLBase.terminate!; rootfind = SciMLBase.NoRootFind,
+                    interp_points = points,
+                )
+                kw = (; dt, adaptive = false, callback = cb)
+                sol = SciMLBase.solve(ramp, PETScDiffEq.TSRK("4"); kw...)
+                ref = SciMLBase.solve(ramp, Tsit5(); kw...)
+                @test sol.retcode == ref.retcode
+                @test sol.t == ref.t
+            end
+            vec = SciMLBase.VectorContinuousCallback(
+                (out, u, t, integ) -> (out[1] = (t - 0.26) * (t - 0.74); out[2] = 1.0),
+                (integ, idx) -> SciMLBase.terminate!(integ), 2;
+                rootfind = SciMLBase.NoRootFind, interp_points = 11,
+            )
+            sol = SciMLBase.solve(ramp, PETScDiffEq.TSRK("4"); dt = 1.0, adaptive = false, callback = vec)
+            @test sol.t == [0.0, 0.3, 0.3]
+        end
+
         @testset "without root finding a repeat is judged against zero" begin
             function downs(; kw...)
                 found = Float64[]
