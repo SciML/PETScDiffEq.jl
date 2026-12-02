@@ -9031,7 +9031,7 @@ end
 
 function _initialize_callbacks!(integ::PETScIntegrator, initialize_save::Bool)
     h = integ.h
-    cbs = (integ.callbacks..., integ.continuous...)
+    cbs = (integ.continuous..., integ.callbacks...)
     before = copy(integ.u)
     modified = false
     _checked_everywhere(h.ctx.comm) do
@@ -9625,7 +9625,7 @@ function _finish!(integ::PETScIntegrator, retcode = nothing)
     h = integ.h
     retcode === nothing || (integ.sol = SciMLBase.solution_new_retcode(integ.sol, retcode))
     _checked_everywhere(h.ctx.comm) do
-        for cb in (integ.callbacks..., integ.continuous...)
+        for cb in (integ.continuous..., integ.callbacks...)
             cb.finalize(cb, integ.u, integ.t, integ)
         end
     end
