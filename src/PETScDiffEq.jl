@@ -42,7 +42,7 @@ matrix.
 
 `petsc_options` are command-line style tokens passed to PETSc for this solve,
 for example `["-ts_adapt_type", "none"]`. They are parsed after the options
-this package sets, so they win.
+this package sets, so they win, except for the few the solvers page lists as refused.
 
 A `comm` other than `MPI.COMM_SELF` runs the solve distributed over it, with `u0`
 holding this rank's rows; see the MPI section of the documentation. A `dm`, a DMDA, DMStag
