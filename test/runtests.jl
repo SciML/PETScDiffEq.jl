@@ -2720,10 +2720,10 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             @test PETScDiffEq.TSGeneric(t; explicit = true).ts_type == t
         end
 
-        for t in ("alpha", "beuler", "bdf", "cn", "dirk", "glle", "irk", "rosw", "theta")
+        for t in ("alpha", "arkimex", "beuler", "bdf", "cn", "dirk", "glle", "irk", "rosw", "theta")
             @test PETScDiffEq.TSGeneric(t).ts_type == t
+            @test_throws "`$t` is an implicit PETSc type" PETScDiffEq.TSGeneric(t; explicit = true)
         end
-        @test_throws "`irk` is an implicit PETSc type" PETScDiffEq.TSGeneric("irk"; explicit = true)
     end
 
     @testset "glle, which PETSc runs only as a whole solve" begin

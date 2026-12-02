@@ -668,8 +668,8 @@ function TSGeneric(
     !explicit && t in _EXPLICIT_ONLY && throw(
         ArgumentError("`$t` is an explicit PETSc type, so it needs `explicit = true`"),
     )
-    explicit && t == "irk" && throw(
-        ArgumentError("`irk` is an implicit PETSc type, so it cannot take `explicit = true`"),
+    explicit && !(t in _EXPLICIT_ONLY) && throw(
+        ArgumentError("`$t` is an implicit PETSc type, so it cannot take `explicit = true`"),
     )
     return TSGeneric(
         t, explicit, String[String(o) for o in petsc_options], _check_autodiff(autodiff),
