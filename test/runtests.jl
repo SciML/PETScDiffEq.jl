@@ -9551,6 +9551,19 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             @test noend.t ≈ [0.0]
         end
 
+        @testset "save_start = false keeps a callback's save at t0" begin
+            dose() = DiffEqCallbacks.PeriodicCallback(
+                i -> (i.u[1] += 1.0), 0.5; initial_affect = true,
+            )
+            for kw in ((; saveat = [0.25, 0.75]), (; save_start = false))
+                sol = SciMLBase.solve(prob, alg; dt = 0.25, callback = dose(), kw...)
+                @test sol.t[1:3] == [0.0, 0.25, 0.5]
+                @test sol.u[1] == [2.0]
+                integ = SciMLBase.init(prob, alg; dt = 0.25, callback = dose(), kw...)
+                @test SciMLBase.solve!(integ).t == sol.t
+            end
+        end
+
         @testset "final state is the solution at tf, not a stale duplicate" begin
             sol = SciMLBase.solve(prob, alg; dt = 0.1, save_everystep = false)
             @test sol.t[end] ≈ 1.0

@@ -7244,7 +7244,9 @@ function _assemble(
         pop!(ctx.us)
         ctx.dense && pop!(ctx.dus)
     end
-    if !h.save_start && length(ctx.ts) > 1 && abs(ctx.ts[1] - t0) <= _near(t0, ctx.tbound)
+    # Only a start point the setup recorded is dropped; a callback's save at t0 stays.
+    if ctx.save_start && !h.save_start && length(ctx.ts) > 1 &&
+            abs(ctx.ts[1] - t0) <= _near(t0, ctx.tbound)
         popfirst!(ctx.ts)
         popfirst!(ctx.us)
         ctx.dense && popfirst!(ctx.dus)
