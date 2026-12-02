@@ -8071,7 +8071,7 @@ initializes a DAE again. Assigning `u` or `t` takes effect at the next step, as 
 These are in the types PETSc steps in. The clock, and so `t`, `dt` and the saved times, is
 `Float32` for a `Float32` or `ComplexF32` state with a `Float32` span and `Float64`
 otherwise, whatever the span's type. The state is the problem's own, except that a
-whole-number one is stepped in `Float64` and a single-precision one with a `Float64` span in
+whole-number one is stepped in `Float64` by an adaptive method and a single-precision one with a `Float64` span in
 double precision, while the solution it saves stays in single. For a `DynamicalODEProblem` or
 `SecondOrderODEProblem` the state is an `ArrayPartition` of the velocity and the position, as
 in OrdinaryDiffEq. An array-shaped `u0` gives `u`, `uprev` and every state read from the
