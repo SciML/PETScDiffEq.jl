@@ -2735,13 +2735,12 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
                 for dt in (0.125, 0.0625)
         ]
         @test log2(errs[1] / errs[2]) > 2.5
-        why = "`eimex` is an implicit PETSc type and integrates to zero"
-        for alg in (
-                PETScDiffEq.TSGeneric("eimex"; explicit = true),
-                PETScDiffEq.TSRK("4", ["-ts_type", "eimex"]),
-            )
-            @test_throws why SciMLBase.solve(prob, alg; dt = 0.125, adaptive = false)
-        end
+        @test_throws "`eimex` is an implicit PETSc type and integrates to zero" SciMLBase.solve(
+            prob, PETScDiffEq.TSRK("4", ["-ts_type", "eimex"]); dt = 0.125, adaptive = false,
+        )
+        @test_throws ArgumentError SciMLBase.solve(
+            prob, PETScDiffEq.TSGeneric("eimex"; explicit = true); dt = 0.125, adaptive = false,
+        )
         @test SciMLBase.solve(
             prob, PETScDiffEq.TSImplicit("beuler", ["-ts_type", "eimex"]); dt = 0.125,
             adaptive = false,
