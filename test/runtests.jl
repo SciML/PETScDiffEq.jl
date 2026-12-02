@@ -1850,12 +1850,13 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
                     PETScDiffEq.TSRK("5dp"), PETScDiffEq.TSRosW(), PETScDiffEq.TSImplicit("bdf"),
                     PETScDiffEq.TSARKIMEX(),
                 )
-            sol = @test_logs SciMLBase.solve(prob, alg; maxiters = 60)
+            stop = (:warn, r"^Verbosity toggle: max_iters")
+            sol = @test_logs stop SciMLBase.solve(prob, alg; maxiters = 60)
             @test sol.retcode == SciMLBase.ReturnCode.MaxIters
             @test sum(counts(sol)) == 60
             @test sol.stats.naccept < 60
             integ = SciMLBase.init(prob, alg; maxiters = 60)
-            @test_logs SciMLBase.solve!(integ)
+            @test_logs stop SciMLBase.solve!(integ)
             @test integ.iter == 60
             @test integ.sol.retcode == SciMLBase.ReturnCode.MaxIters
             @test counts(integ.sol) == counts(sol)
@@ -4597,7 +4598,9 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
                         breaks, PETScDiffEq.TSRK("5dp"); dtmin = 0.01, callback = never,
                     ),
                 )
-                floored = @test_logs (:warn, r"floating point exception") run()
+                floored = @test_logs (:warn, r"floating point exception") (
+                    :warn, r"^Verbosity toggle: dt_min_unstable",
+                ) run()
                 @test floored.retcode == SciMLBase.ReturnCode.DtLessThanMin
                 @test 0.45 < floored.t[end] < 0.5
             end
@@ -4715,12 +4718,30 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             for pr in (breaks, runaway), kw in ((;), (; callback = never)),
                     verbose in (
                         false, logging.None(), quiet,
-                        PETScDiffEq.DiffEqBase.DEVerbosity(instability = logging.Silent()),
+                        PETScDiffEq.DiffEqBase.DEVerbosity(
+                            instability = logging.Silent(), dt_epsilon = logging.Silent(),
+                        ),
                     )
                 sol = @test_logs min_level = Logging.Warn SciMLBase.solve(
                     pr, PETScDiffEq.TSRK("5dp"); verbose, kw...,
                 )
                 @test sol.retcode == SciMLBase.ReturnCode.Unstable
+            end
+            # Each stop warns under the toggle OrdinaryDiffEq's check_error uses for it.
+            toggle(name) = Regex("^Verbosity toggle: $name")
+            decay = SciMLBase.ODEProblem((du, u, p, t) -> (du .= -u; nothing), [1.0], (0.0, 10.0))
+            for (pr, kw, name) in (
+                    (decay, (; maxiters = 5), "max_iters"),
+                    (runaway, (; dtmin = 1.0e-3), "dt_min_unstable"),
+                    (decay, (; unstable_check = (dt, u, p, t) -> t > 1), "instability"),
+                    (runaway, (;), "dt_epsilon"),
+                )
+                @test_logs (:warn, toggle(name)) SciMLBase.solve(pr, PETScDiffEq.TSRK("5dp"); kw...)
+                integ = SciMLBase.init(pr, PETScDiffEq.TSRK("5dp"); kw...)
+                @test_logs (:warn, toggle(name)) SciMLBase.solve!(integ)
+                @test_logs min_level = Logging.Warn SciMLBase.solve(
+                    pr, PETScDiffEq.TSRK("5dp"); verbose = quiet, kw...,
+                )
             end
             for verbose in (false, logging.None(), quiet)
                 integ = SciMLBase.init(breaks, PETScDiffEq.TSRK("5dp"))

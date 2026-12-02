@@ -7,8 +7,10 @@ and `abstol` (either may be a vector of per-component tolerances), `saveat`, `sa
 `save_start`, `save_end`, `save_on`, `save_idxs`, `save_discretes`, `dense`, `callback`,
 `tstops`, `d_discontinuities`, `unstable_check`, `isoutofdomain`, `calculate_error`,
 `timeseries_errors`, `dense_errors`, `verbose` and `initializealg`. The warning a solve that
-ends early gives is logged at the `instability` level of a `DEVerbosity`, so
-`verbose = DEVerbosity(SciMLLogging.None())` silences it, as do `SciMLLogging.None()` and
+ends early gives is logged under the `DEVerbosity` toggle OrdinaryDiffEq uses for the same
+stop: `max_iters` at `maxiters`, `dt_min_unstable` below `dtmin`, `dt_epsilon` for a step
+below the floating point spacing, and `instability` for `unstable_check` or a failed step.
+`verbose = DEVerbosity(SciMLLogging.None())` silences them, as do `SciMLLogging.None()` and
 `false`. Keywords it cannot honour emit a warning rather than being silently dropped.
 `tstops` can also be a function `tstops(p, tspan)`, called once the problem is initialized
 and again at each `reinit!`, as in OrdinaryDiffEq.
