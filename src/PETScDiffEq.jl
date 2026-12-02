@@ -9008,11 +9008,11 @@ function _apply_continuous_callbacks!(integ::PETScIntegrator, dt)
     integ.derivative_discontinuity = false
     _rollback!(integ, integ.t, _proposed_dt_unlocked(integ), false)
     _mark_fired!(integ.event_t[best_k], best_cb, best_crossing, integ.t)
+    # As in OrdinaryDiffEq, a solve that saves every step keeps the state before the affect!.
+    _record_pre!(ctx, integ.tdir * integ.t, nsaved, pre, pre_du, modified)
     if best_cb.save_positions[2] && modified
         _save_here!(integ)
         _save_discretes!(integ, best_cb, best_crossing)
-    elseif !modified
-        _record_pre!(ctx, integ.tdir * integ.t, nsaved, pre, pre_du, false)
     end
     return true
 end
