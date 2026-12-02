@@ -61,7 +61,7 @@ TSRK(
     petsc_options::AbstractVector{<:AbstractString} = String[];
     comm::Union{Nothing, MPI.Comm} = nothing, dm = nothing,
 ) = TSRK(
-    _check_subtype("TSRK", subtype, _RK_ORDER), String[String(o) for o in petsc_options],
+    _check_subtype("TSRK", subtype, _RK_ORDER), _petsc_tokens(petsc_options),
     _alg_comm(comm, dm), dm,
 )
 
@@ -121,7 +121,7 @@ TSRosW(
     comm::Union{Nothing, MPI.Comm} = nothing, dm = nothing,
     autodiff = _default_autodiff(comm, dm),
 ) = TSRosW(
-    _check_subtype("TSRosW", subtype, _ROSW_ORDER), String[String(o) for o in petsc_options],
+    _check_subtype("TSRosW", subtype, _ROSW_ORDER), _petsc_tokens(petsc_options),
     _check_autodiff(autodiff),
     _alg_comm(comm, dm), dm,
 )
@@ -208,7 +208,7 @@ TSImplicit(
     autodiff = _default_autodiff(comm, dm),
 ) = TSImplicit(
     _drivable(subtype), nothing, _bdf_order(subtype, order),
-    String[String(o) for o in petsc_options], _check_autodiff(autodiff),
+    _petsc_tokens(petsc_options), _check_autodiff(autodiff),
     _alg_comm(comm, dm), dm,
 )
 TSImplicit(
@@ -218,7 +218,7 @@ TSImplicit(
     autodiff = _default_autodiff(comm, dm),
 ) = TSImplicit(
     _drivable(subtype), _theta(subtype, theta), _bdf_order(subtype, order),
-    String[String(o) for o in petsc_options], _check_autodiff(autodiff),
+    _petsc_tokens(petsc_options), _check_autodiff(autodiff),
     _alg_comm(comm, dm), dm,
 )
 
@@ -273,7 +273,7 @@ TSIRK(
 ) = TSIRK(
     nstages >= 1 ? Int(nstages) :
         throw(ArgumentError("`nstages` must be at least 1, got $nstages")),
-    String[String(o) for o in petsc_options], _check_autodiff(autodiff),
+    _petsc_tokens(petsc_options), _check_autodiff(autodiff),
     _alg_comm(comm, dm), dm,
 )
 
@@ -322,7 +322,7 @@ TSDAE(
     order = nothing, comm::Union{Nothing, MPI.Comm} = nothing, dm = nothing,
     autodiff = _default_autodiff(comm, dm),
 ) = TSDAE(
-    _drivable(subtype), _bdf_order(subtype, order), String[String(o) for o in petsc_options],
+    _drivable(subtype), _bdf_order(subtype, order), _petsc_tokens(petsc_options),
     _check_autodiff(autodiff), _alg_comm(comm, dm), dm,
 )
 
@@ -374,7 +374,7 @@ TSARKIMEX(
     autodiff = _default_autodiff(comm, dm),
 ) = TSARKIMEX(
     _check_subtype("TSARKIMEX", subtype, _ARKIMEX_ORDER, _ARKIMEX_DIRK),
-    String[String(o) for o in petsc_options], _check_autodiff(autodiff),
+    _petsc_tokens(petsc_options), _check_autodiff(autodiff),
     _alg_comm(comm, dm), dm,
 )
 
@@ -455,7 +455,7 @@ TSMPRK(
     comm::Union{Nothing, MPI.Comm} = nothing, dm = nothing,
 ) = TSMPRK(
     Vector{Int}(slow), Int[], String(subtype),
-    String[String(o) for o in petsc_options], _alg_comm(comm, dm), dm,
+    _petsc_tokens(petsc_options), _alg_comm(comm, dm), dm,
 )
 
 TSMPRK(
@@ -466,7 +466,7 @@ TSMPRK(
     comm::Union{Nothing, MPI.Comm} = nothing, dm = nothing,
 ) = TSMPRK(
     Vector{Int}(slow), Vector{Int}(medium), String(subtype),
-    String[String(o) for o in petsc_options], _alg_comm(comm, dm), dm,
+    _petsc_tokens(petsc_options), _alg_comm(comm, dm), dm,
 )
 
 const _SYMPLECTIC_TYPES = Dict(
@@ -518,7 +518,7 @@ function TSBasicSymplectic(
         ),
     )
     return TSBasicSymplectic(
-        name, String[String(o) for o in petsc_options], _alg_comm(comm, dm), dm,
+        name, _petsc_tokens(petsc_options), _alg_comm(comm, dm), dm,
     )
 end
 
@@ -584,7 +584,7 @@ function TSAlpha2(
         throw(ArgumentError("`radius` must be between 0 and 1, got $radius"))
     return TSAlpha2(
         radius === nothing ? nothing : Float64(radius),
-        String[String(o) for o in petsc_options], _check_autodiff(autodiff),
+        _petsc_tokens(petsc_options), _check_autodiff(autodiff),
         _alg_comm(comm, dm), dm,
     )
 end
@@ -672,7 +672,7 @@ function TSGeneric(
         ArgumentError("`irk` is an implicit PETSc type, so it cannot take `explicit = true`"),
     )
     return TSGeneric(
-        t, explicit, String[String(o) for o in petsc_options], _check_autodiff(autodiff),
+        t, explicit, _petsc_tokens(petsc_options), _check_autodiff(autodiff),
         _alg_comm(comm, dm), dm,
     )
 end
@@ -759,6 +759,28 @@ const _ARKIMEX_DIRK = (
     "s212", "es122sal", "es213sal", "es324sal", "es325sal", "657a", "es648sa", "658a",
     "s659a", "7510sal", "es7510sa", "759a", "s7511sal", "8614a", "8616sal", "es8516sal",
 )
+
+# PETSc takes a token as a name only when a letter follows its dash, so "-2" after a name is
+# its value. PETSc.parse_options would read it as a name, so it is joined to the name here.
+function _petsc_tokens(opts)
+    tokens = String[]
+    for o in opts
+        o = String(o)
+        if !isempty(tokens) && _petsc_name(tokens[end]) && !occursin("=", tokens[end]) &&
+                startswith(o, "-") && !_petsc_name(o)
+            tokens[end] *= "=" * o
+        else
+            push!(tokens, o)
+        end
+    end
+    return tokens
+end
+
+function _petsc_name(o)
+    startswith(o, "-") || return false
+    s = chopprefix(chopprefix(o, "-"), "-")
+    return !isempty(s) && isletter(first(s))
+end
 
 function _check_subtype(family, subtype, table, extra = ())
     t = String(subtype)

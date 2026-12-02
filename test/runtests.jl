@@ -11025,6 +11025,19 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             )
         end
 
+        @testset "a negative value after an option's name is its value" begin
+            prob = SciMLBase.ODEProblem(decay!, [1.0], (0.0, 1.0))
+            bdf(o) = SciMLBase.solve(prob, PETScDiffEq.TSImplicit("bdf", o))
+            joined = bdf(["-snes_lag_jacobian=-2"])
+            @test joined.stats.njacs == 1
+            split = @test_logs min_level = Logging.Warn bdf(["-snes_lag_jacobian", "-2"])
+            @test split.t == joined.t && split.stats.njacs == 1
+            @test PETScDiffEq.TSRK("5dp", ["-a", "-2", "-b", "-c", "x", "-d=-1", "-e", "-.5"]).petsc_options ==
+                ["-a=-2", "-b", "-c", "x", "-d=-1", "-e=-.5"]
+            @test PETScDiffEq.PETScAdjoint(; petsc_options = ["-a", "-1e-3"]).petsc_options ==
+                ["-a=-1e-3"]
+        end
+
         @testset "PETSc's evaluation times need TSSolve" begin
             prob = SciMLBase.ODEProblem(decay!, [1.0], (0.0, 1.0))
             new_names = PETScDiffEq._petsc_version(PETScDiffEq._petsclib(Float64)) >= v"3.25"
@@ -11049,8 +11062,11 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             new_names && push!(
                 cleared, ["-ts_eval_times=0,0.37,1", "-ts_eval_times="],
             )
-            # PETSc reads a value starting with '-' as a new option, so stores no span.
-            push!(cleared, ["-ts_time_span", "-1,0.37,1"])
+            # A '-' before a digit starts a value, so this is a span, as in PETSc.
+            @test_throws ArgumentError SciMLBase.init(
+                prob, PETScDiffEq.TSRK("5dp", ["-ts_time_span", "-1,0.37,1"]);
+                dt = 0.17, adaptive = false,
+            )
             for o in cleared
                 integ = SciMLBase.init(prob, PETScDiffEq.TSRK("5dp", o); dt = 0.17, adaptive = false)
                 @test SciMLBase.solve!(integ).retcode == SciMLBase.ReturnCode.Success
