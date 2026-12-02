@@ -7337,6 +7337,19 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             @test sol.t == SciMLBase.solve(prob, PETScDiffEq.TSRK("5dp"); dt = 0.1).t
         end
 
+        @testset "set_t! past the final time is refused" begin
+            integ = SciMLBase.init(prob, PETScDiffEq.TSRK("5dp"); dt = 0.1)
+            SciMLBase.step!(integ)
+            @test_throws "beyond the final time 1.0" SciMLBase.set_t!(integ, 2.0)
+            @test integ.t == 0.1
+            SciMLBase.set_t!(integ, 1.0)
+            @test integ.t == 1.0
+            back = SciMLBase.remake(prob; tspan = (1.0, 0.0))
+            integ = SciMLBase.init(back, PETScDiffEq.TSRK("5dp"); dt = 0.1)
+            @test_throws "beyond the final time 0.0" SciMLBase.set_t!(integ, -1.0)
+            @test SciMLBase.solve!(integ).retcode == SciMLBase.ReturnCode.Success
+        end
+
         @testset "the queue is keyed on the direction of integration" begin
             back = SciMLBase.ODEProblem(decay!, [1.0], (1.0, 0.0))
             integ = SciMLBase.init(back, PETScDiffEq.TSRK("5dp"); dt = 0.1)
