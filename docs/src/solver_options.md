@@ -188,8 +188,9 @@ fixed-step backward Euler solve fail. A `-snes_lag_jacobian` in `petsc_options` 
 `DiscreteCallback`, `ContinuousCallback`, `VectorContinuousCallback` and `CallbackSet`
 all work, as does the integrator interface through `init`, `step!`, `solve!`, `reinit!`,
 `terminate!` and `initialize_dae!`. The exception is PETSc's `"glle"`, which PETSc runs only
-as a whole solve, so `init` refuses it and so does a solve with a callback or `tstops`; see
-[`TSGeneric`](@ref). `-ts_time_span` and `-ts_eval_times` need a plain `solve`, as PETSc
+as a whole solve, so `init` refuses it and so does a solve with a callback or `tstops`, and
+`"glee"`, which cannot go on from a state it did not step to, so it refuses a callback or call
+that changes `u` and a `ContinuousCallback`'s event; see [`TSGeneric`](@ref). `-ts_time_span` and `-ts_eval_times` need a plain `solve`, as PETSc
 stores their solutions only there: `init` refuses them, and so does a solve that steps through
 it, as one with a callback, `tstops`, `d_discontinuities`, `isoutofdomain`, a Float32 clock,
 `TSMPRK` or `TSBasicSymplectic` does; `saveat` and `tstops` take their place. PETSc 3.22

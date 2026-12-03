@@ -7,7 +7,9 @@ to give a single-precision problem a `Float32` span, and in the double-precision
 the span is `Float64`, with the saved states given back in single precision. DiffEqBase
 promotes the span to the type of `dt`, so a single-precision solve takes `dt = 0.01f0`
 rather than `dt = 0.01`, and it makes a whole-number span `Float64`. SciMLBase makes a
-whole-number state `Float64` as well, and it comes back in it. DiffEqBase refuses any other
+whole-number state `Float64` as well for an adaptive method, and it comes back in it; a
+method that steps at a fixed size, such as `TSRK("4")` or `TSImplicit("beuler")`, refuses it,
+so pass `float.(u0)`. DiffEqBase refuses any other
 element type, such as `Float16`, `BigFloat`, `Rational` or a ForwardDiff dual, since these
 methods do not take arbitrary number types; to differentiate a solve, use Zygote, with or
 without `sensealg = PETScAdjoint()`, as in [Adjoint sensitivities](@ref). Where PETSc.jl has

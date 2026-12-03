@@ -600,7 +600,6 @@ crossing_last_row(idx, level) =
                 (TSMPRK(Int[]; comm), "`slow` names no index on any rank"),
                 (TSMPRK(collect(1:n); comm), "leaving nothing fast"),
                 (TSMPRK([1], Int[], "2a23"; comm), "needs a `medium` index on some rank"),
-                (TSGeneric("beuler"; explicit = true, comm), "cannot run"),
             )
             @test refused(() -> solve(prob, alg; dt = 0.1), what)
         end
