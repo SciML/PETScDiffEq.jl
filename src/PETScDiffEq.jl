@@ -7567,6 +7567,12 @@ function _refuse_matrix_type(e, h)
         solver, ftype, mtype, gamg = nothing, nothing, graph[1], true
     elseif e.code == PETSC_ERR_USER && why == "Require AIJ matrix"
         solver, ftype, mtype, gamg = nothing, nothing, nothing, true
+    elseif occursin(
+            r"^(Could not locate solver type|Unknown or unregistered type|Unable to find requested PC type)",
+            why,
+        )
+        # Values PETSc checks only when the first step sets up the preconditioner.
+        throw(ArgumentError("PETSc could not set up the linear solver from the options: $why"))
     else
         return nothing
     end

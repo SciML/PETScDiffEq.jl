@@ -11240,6 +11240,24 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             end
         end
 
+        @testset "a linear-solver value PETSc checks inside the first step is an ArgumentError" begin
+            local B = spdiagm(-1 => ones(7), 0 => fill(-2.0, 8), 1 => ones(7))
+            local banded = SciMLBase.ODEProblem(
+                SciMLBase.ODEFunction((du, u, p, t) -> mul!(du, B, u); jac_prototype = B),
+                ones(8), (0.0, 1.0),
+            )
+            for (opts, why) in (
+                    (["-pc_type", "lu", "-pc_factor_mat_solver_type", "superlu"], "superlu"),
+                    (["-pc_type", "lu", "-pc_factor_mat_ordering_type", "metisnd"], "metisnd"),
+                    (["-pc_type", "bjacobi", "-sub_pc_type", "ilut"], "PC type ilut"),
+                )
+                @test_throws "could not set up the linear solver from the options" SciMLBase.solve(
+                    banded, PETScDiffEq.TSImplicit("bdf", opts),
+                )
+                @test_throws why SciMLBase.solve(banded, PETScDiffEq.TSImplicit("bdf", opts))
+            end
+        end
+
         @testset "an option PETSc reads inside the solve is in force there" begin
             n = 8
             A = spdiagm(-1 => ones(n - 1), 0 => fill(-2.0, n), 1 => ones(n - 1))
