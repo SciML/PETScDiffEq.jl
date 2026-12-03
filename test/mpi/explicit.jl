@@ -465,7 +465,7 @@ crossing_last_row(idx, level) =
                     k == 30 && set_u!(integ, first_block(idx) .* integ.u)
                     k == 40 && (integ.u .*= first_block(idx))
                     k == 50 && savevalues!(integ, true)
-                    k == 60 && change_t_via_interpolation!(integ, (integ.tprev + integ.t) / 2)
+                    k == 60 && change_t_via_interpolation!(integ, (integ.tprev + integ.t) / 2, Val{true})
                 end
                 first_sol = integ.sol
                 reinit!(integ, 2 .* heat0(idx))
@@ -599,7 +599,6 @@ crossing_last_row(idx, level) =
                 (TSMPRK(Int[]; comm), "`slow` names no index on any rank"),
                 (TSMPRK(collect(1:n); comm), "leaving nothing fast"),
                 (TSMPRK([1], Int[], "2a23"; comm), "needs a `medium` index on some rank"),
-                (TSGeneric("beuler"; explicit = true, comm), "cannot run"),
             )
             @test refused(() -> solve(prob, alg; dt = 0.1), what)
         end
@@ -628,7 +627,7 @@ crossing_last_row(idx, level) =
         )
         @test refused(
             () -> solve(prob, TSRK("5dp", ["-ts_type", "beuler"]; comm); dt = 0.1),
-            "`beuler` cannot run",
+            "`beuler` is an implicit PETSc type",
         )
         bad = fill(1.0e-8, n + (rank == thrower))
         e = caught(() -> solve(prob, TSRK("5dp"; comm); abstol = bad))

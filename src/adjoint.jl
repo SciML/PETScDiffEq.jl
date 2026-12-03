@@ -184,7 +184,7 @@ struct PETScAdjoint <: SciMLBase.AbstractAdjointSensitivityAlgorithm{0, false, V
 end
 
 PETScAdjoint(; petsc_options::AbstractVector{<:AbstractString} = String[]) =
-    PETScAdjoint(String[String(o) for o in petsc_options])
+    PETScAdjoint(_petsc_tokens(petsc_options))
 
 # The stops of `solve`'s own loop, as `tdir * t`, which the adjoint's TSSolve steps to as that
 # loop does; `stop` is the one the step in progress ends on, if any. `R`, `matches` and
