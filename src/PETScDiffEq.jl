@@ -603,9 +603,10 @@ A type another constructor covers, such as `"bdf"` or `"beuler"`, is treated as 
 constructor treats it. Whether any other type adapts is not known here, so it needs `dt`
 and gets no tolerance warning. Only `"euler"` and `"alpha"` have been run through this
 package's own convergence tests. `"alpha"` refuses `-snes_type ksponly`, as
-[`TSAlpha2`](@ref) does.
+[`TSAlpha2`](@ref) does. `"eimex"` refuses `explicit = true`, since from the right-hand side
+alone it integrates to zero.
 
-`"discgrad"`, `"eimex"`, `"mimex"` and `"mprk"` are refused: each is driven through a
+`"discgrad"`, `"mimex"` and `"mprk"` are refused: each is driven through a
 PETSc setup call this package does not make, and without it they crash or integrate to
 zero rather than saying anything. `"alpha2"` and `"basicsymplectic"` are refused too, since
 they need a second-order or partitioned problem; use [`TSAlpha2`](@ref) or
@@ -636,7 +637,6 @@ const _NEEDS_OTHER_SETUP = Dict(
     "alpha2" => "is for a SecondOrderODEProblem; use TSAlpha2",
     "basicsymplectic" => "is for a DynamicalODEProblem or SecondOrderODEProblem; use TSBasicSymplectic",
     "discgrad" => "needs TSDiscGradSetFormulation",
-    "eimex" => "needs its own right-hand-side split, and integrates to zero without one",
     "mimex" => "needs TSRHSSplit to declare its slow and fast parts",
     "mprk" => "needs TSRHSSplit to declare its slow and fast parts",
     "pseudo" => "is pseudo-transient continuation toward a steady state and runs past the final time",
@@ -7025,6 +7025,12 @@ function _setup_problem(
                 ArgumentError(
                     "`$chosen` is an explicit PETSc type, so it needs " *
                         "`TSGeneric(\"$chosen\"; explicit = true)` rather than an option",
+                ),
+            )
+            !_uses_ifunction(alg) && chosen == "eimex" && throw(
+                ArgumentError(
+                    "`eimex` is an implicit PETSc type and integrates to zero from the " *
+                        "right-hand side alone; use `TSGeneric(\"eimex\")` or `TSImplicit(\"eimex\")`",
                 ),
             )
             !_uses_ifunction(alg) && chosen == "irk" && throw(
