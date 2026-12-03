@@ -7964,6 +7964,19 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             dm_both, TSImplicit("bdf"; dm = da); tol...,
         )
         PETScDiffEq.PETScCompat.destroy!(da)
+        # The sum takes a mass matrix; TSARKIMEX, which keeps the parts apart, does not.
+        local massed = SciMLBase.SplitODEProblem(
+            SciMLBase.SplitFunction(
+                (du, u, p, t) -> (du[1] = -u[2]; du[2] = 0.0; nothing),
+                (du, u, p, t) -> (du[1] = 0.0; du[2] = u[1]; nothing);
+                mass_matrix = Diagonal([2.0, 2.0]),
+            ),
+            [1.0, 0.0], (0.0, 1.0),
+        )
+        @test SciMLBase.solve(massed, TSRosW()).retcode == SciMLBase.ReturnCode.Success
+        @test_throws "TSARKIMEX takes no mass matrix on a SplitODEProblem" SciMLBase.solve(
+            massed, TSARKIMEX(),
+        )
     end
 
     @testset "without a jac the Jacobian is differentiated, as OrdinaryDiffEq does" begin

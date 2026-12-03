@@ -134,7 +134,7 @@ zero, as with an OrdinaryDiffEq method that is not IMEX. A `SplitFunction`'s own
 of the sum is the sum of the two `jac`s when both parts have one; a `jac` on one part alone
 is not used, and the Jacobian is built as for an `ODEProblem` without one. Its pattern is the
 union of the two `jac_prototype`s when both are sparse, and it is dense when either part has
-none. The `mass_matrix` of the `SplitFunction` applies to the sum. An operator as either
+none. The `mass_matrix` of the `SplitFunction` applies to the sum, except with `TSARKIMEX`, which refuses one on a `SplitODEProblem`. An operator as either
 part is refused, as it is with `TSARKIMEX`.
 
 Without a `jac`, the implicit algorithms build the Jacobian with ForwardDiff, as
