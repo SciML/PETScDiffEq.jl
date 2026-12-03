@@ -8525,6 +8525,12 @@ SciMLBase.initialize_dae!(integ::PETScIntegrator, init = _initializealg(integ)) 
 
 function _set_t_unlocked(integ::PETScIntegrator, t)
     isnan(t) && throw(ArgumentError("`set_t!` was given a NaN time"))
+    integ.tdir * t > integ.h.tf && throw(
+        ArgumentError(
+            "cannot set the time to $t, beyond the final time $(integ.tdir * integ.h.tf); " *
+                "PETScDiffEq cannot integrate past the problem's tspan",
+        ),
+    )
     integ.t = oftype(integ.t, t)
     _end_step_here!(integ)
     integ.finished && return nothing
