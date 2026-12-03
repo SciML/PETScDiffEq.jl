@@ -2809,6 +2809,52 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             @test_throws why SciMLBase.solve(single, glle; dt = 0.1f0, adaptive = false)
     end
 
+    @testset "glee refuses to go on from a state it did not step to" begin
+        prob = SciMLBase.ODEProblem(decay!, [1.0], (0.0, 1.0))
+        glee = PETScDiffEq.TSGeneric("glee"; explicit = true)
+        fixed = (dt = 0.01, adaptive = false)
+        why = "PETSc's `glee` steps from vectors of its own"
+        jump = SciMLBase.DiscreteCallback((u, t, integ) -> t == 0.37, integ -> (integ.u .+= 1))
+        idle = SciMLBase.DiscreteCallback((u, t, integ) -> t == 0.37, integ -> nothing)
+        event = SciMLBase.ContinuousCallback((u, t, integ) -> t - 0.375, integ -> nothing)
+        sets = SciMLBase.DiscreteCallback(
+            (u, t, integ) -> false, integ -> nothing;
+            initialize = (c, u, t, integ) -> (integ.u .= 2.0; SciMLBase.u_modified!(integ, true)),
+        )
+        for (alg, kw) in (
+                (glee, (; callback = jump, tstops = [0.37])), (glee, (; callback = event)),
+                (glee, (; callback = sets)),
+                (PETScDiffEq.TSRK("4", ["-ts_type", "glee"]), (; callback = jump, tstops = [0.37])),
+            )
+            @test_throws why SciMLBase.solve(prob, alg; fixed..., kw...)
+        end
+        @test_throws why SciMLBase.solve(
+            prob, glee; dt = 0.5, isoutofdomain = (u, p, t) -> t > 0.3 && t - floor(t * 10) / 10 > 0.05,
+        )
+        sol = SciMLBase.solve(prob, glee; fixed..., callback = idle, tstops = [0.37])
+        @test sol.retcode == SciMLBase.ReturnCode.Success
+        @test sol.u[end][1] ≈ exp(-1) rtol = 1.0e-6
+        # An event that ends the solve never steps on from the state it rolls back to.
+        stop = SciMLBase.ContinuousCallback((u, t, integ) -> t - 0.375, SciMLBase.terminate!)
+        sol = SciMLBase.solve(prob, glee; fixed..., callback = stop)
+        @test sol.t[end] ≈ 0.375
+        @test sol.u[end][1] ≈ exp(-0.375) rtol = 1.0e-6
+        integ = SciMLBase.init(prob, glee; fixed...)
+        SciMLBase.step!(integ)
+        SciMLBase.set_u!(integ, copy(integ.u))
+        @test_throws why SciMLBase.set_u!(integ, integ.u .+ 1)
+        SciMLBase.step!(integ)
+        @test integ.u[1] ≈ exp(-0.02) rtol = 1.0e-6
+        integ.u .+= 1
+        @test_throws why SciMLBase.step!(integ)
+        SciMLBase.reinit!(integ, [3.0])
+        SciMLBase.step!(integ)
+        SciMLBase.change_t_via_interpolation!(integ, integ.t - 0.005)
+        @test_throws why SciMLBase.step!(integ)
+        SciMLBase.reinit!(integ, [3.0])
+        @test SciMLBase.solve!(integ).u[end][1] ≈ 3exp(-1) rtol = 1.0e-6
+    end
+
     @testset "the same types are refused when an option selects them" begin
         prob = SciMLBase.ODEProblem(decay!, [1.0], (0.0, 1.0))
         solve_at(alg; kw...) = SciMLBase.solve(prob, alg; dt = 0.1, adaptive = false, kw...)

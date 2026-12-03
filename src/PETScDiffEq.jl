@@ -614,7 +614,10 @@ they need a second-order or partitioned problem; use [`TSAlpha2`](@ref) or
 state. PETSc runs `"glle"` only as a whole solve, with no single step
 and no stop between steps. So `init` refuses it, and so does a solve with a callback, `tstops`,
 `d_discontinuities`, `isoutofdomain`, `unstable_check`, an adaptive `dtmin` or a Float32
-clock.
+clock. `"glee"` steps from vectors of its own that PETSc sets from the state only when the
+solve starts, so it refuses to go on from any other state: a change to `u` from a callback,
+`set_u!` or `u_modified!`, a `ContinuousCallback`'s event, a step `isoutofdomain` rejects,
+or `change_t_via_interpolation!`. `reinit!` starts it again.
 
 A `comm` other than `MPI.COMM_SELF` runs an explicit type as [`TSRK`](@ref) runs, and an
 implicit `"beuler"`, `"cn"`, `"theta"`, `"bdf"`, `"rosw"`, `"arkimex"`, `"irk"`, `"alpha"` or
@@ -5512,6 +5515,7 @@ mutable struct TSHandles{CTX, L, R, S}
     switched::Bool
     checks::Union{Nothing, Bool}
     rows::Union{Nothing, BitVector}
+    moved::Bool
 end
 
 # Finalizers run after atexit hooks, when freeing aborts, so exit frees live handles.
@@ -6776,7 +6780,7 @@ function _setup_problem(
         Any[], Union{Nothing, Vector{S}}[nothing, nothing], false, nothing, dms,
         !initialized, f_init, jac_init, something(abstol, 1.0e-6), something(reltol, 1.0e-3),
         nothing, nothing, nothing, false, alg, String[alg.petsc_options; extra_options],
-        false, nothing, nothing,
+        false, nothing, nothing, false,
     )::TSHandles
     if comm !== nothing && MPI.Comm_size(comm) > 1
         PARALLEL_HANDLES[h] = nothing
@@ -8374,6 +8378,7 @@ DiffEqBase.get_tstops_max(integ::PETScIntegrator) = last(integ.tstops)
 
 function _set_u_unlocked(integ::PETScIntegrator, u)
     _check_length(integ.u, u, integ.h.ctx.comm)
+    integ.finished || _glee_moves(integ, u) && throw(ArgumentError(_GLEE_MOVED))
     copyto!(integ.u, u)
     integ.finished && return nothing
     _write_state!(integ.h, integ.u)
@@ -8549,7 +8554,9 @@ function _change_t_unlocked(
     ) where {T}
     t = oftype(integ.t, t)
     integ.finished && return _change_t_finished!(integ, t, T)
-    copyto!(integ.u, _state_at(integ, t))
+    x = _state_at(integ, t)
+    _glee_moves(integ, x) && (integ.h.moved = true)
+    copyto!(integ.u, x)
     integ.t = t
     integ.dt = integ.t - integ.tprev
     _end_step_here!(integ)
@@ -8971,6 +8978,7 @@ function _rollback!(integ::PETScIntegrator, t, dt, interpolate::Bool)
     end
     integ.t = t
     _dirty!(h.ctx)
+    _glee_moves(integ) && (integ.h.moved = true)
     _write_state!(h, integ.u)
     LibPETSc.TSSetTime(pl, h.ts, integ.tdir * t)
     LibPETSc.TSSetTimeStep(pl, h.ts, integ.tdir * dt)
@@ -9073,6 +9081,7 @@ function _apply_callbacks!(integ::PETScIntegrator, saved::Bool, stopped = nothin
         if _anywhere(ctx.comm, integ.derivative_discontinuity)
             _reinitialize!(integ, cb.initializealg, before)
             integ.finished && return nothing
+            _glee_moves(integ) && (h.moved = true)
             _write_state!(h, integ.u)
             LibPETSc.TSRestartStep(h.petsclib, h.ts)
             _dirty!(ctx)
@@ -9109,6 +9118,7 @@ function _initialize_callbacks!(integ::PETScIntegrator, initialize_save::Bool)
     initialize_save && integ.opts.save_discretes && _discretes(integ.sol) !== nothing &&
         SciMLBase.save_discretes_if_enabled!(integ, integ.opts.callback; skip_duplicates = true)
     _everywhere(h.ctx.comm, integ.u == before) && return nothing
+    _glee_moves(integ) && (integ.h.moved = true)
     copyto!(integ.uprev, integ.u)
     _write_state!(h, integ.u)
     LibPETSc.TSRestartStep(h.petsclib, h.ts)
@@ -9225,6 +9235,7 @@ function _reject_step!(integ::PETScIntegrator, before, outer, taken)
         integ.t = integ.tprev
         copyto!(integ.u, integ.uprev)
     end
+    _glee_moves(integ) && (integ.h.moved = true)
     _write_state!(h, integ.u)
     LibPETSc.TSSetTime(pl, h.ts, integ.tdir * integ.t)
     LibPETSc.TSSetStepNumber(pl, h.ts, LibPETSc.PetscInt(nstep))
@@ -9277,6 +9288,7 @@ function _take_written_state!(integ::PETScIntegrator, restart::Bool = true)
     h = integ.h
     held = _with_u(u -> _read_state!(integ.ucache, h.ctx, u), h)
     _everywhere(h.ctx.comm, held == integ.u) && return nothing
+    _glee_moves(integ) && (integ.h.moved = true)
     _write_state!(h, integ.u)
     restart && LibPETSc.TSRestartStep(h.petsclib, h.ts)
     _dirty!(h.ctx)
@@ -9289,11 +9301,27 @@ function _take_discontinuity!(integ::PETScIntegrator)
     _reinitialize!(integ, nothing, h.ctx.dae ? copy(h.ctx.end_u) : nothing)
     integ.derivative_discontinuity = false
     integ.finished && return nothing
+    _glee_moves(integ) && (integ.h.moved = true)
     _write_state!(h, integ.u)
     LibPETSc.TSRestartStep(h.petsclib, h.ts)
     _dirty!(h.ctx)
     return nothing
 end
+
+# GLEE steps from vectors of its own, which PETSc sets from the state only at setup.
+function _glee_moves(integ::PETScIntegrator, u = integ.u)
+    h = integ.h
+    LibPETSc.TSGetType(h.petsclib, h.ts) == "glee" || return false
+    held = _with_u(v -> _read_state!(similar(integ.u), h.ctx, v), h)
+    return !_everywhere(h.ctx.comm, held == u)
+end
+
+const _GLEE_MOVED =
+    "PETSc's `glee` steps from vectors of its own that it sets from the state only when " *
+    "the solve starts, so it cannot step on from a state it did not step to: one changed " *
+    "by a callback, `set_u!` or `u_modified!`, a ContinuousCallback's event, a step " *
+    "`isoutofdomain` rejects, or `change_t_via_interpolation!`; use another type such as " *
+    "`TSRK(\"4\")`, or `reinit!` to start again"
 
 _times(R, ts) = ts isa Number ? [R(ts)] : collect(R, ts)
 
@@ -9497,6 +9525,7 @@ function _reuse!(
     h.save_start, h.save_end, h.end_saveat = plan[3], plan[4], plan[5]
     h.stopped = 0
     h.init_failed = !initialized
+    h.moved = false
     h.ad_calls === nothing || (h.ad_calls[] = 0)
     _write_state!(h, u0)
     LibPETSc.TSSetTime(pl, ts, t0)
@@ -9963,6 +9992,7 @@ function _step_unlocked(integ::PETScIntegrator, outer = nothing)
     outer === nothing && _take_written_time!(integ)
     outer === nothing && _take_written_state!(integ)
     outer === nothing && _take_written_tolerances!(integ)
+    h.moved && throw(ArgumentError(_GLEE_MOVED))
     # A live switch of `adaptive` steps on from the step PETSc has proposed.
     if outer === nothing && h.switched
         integ.dtcache = integ.tdir * LibPETSc.TSGetTimeStep(pl, h.ts)
