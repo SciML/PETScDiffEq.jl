@@ -6960,6 +6960,17 @@ function _setup_problem(
             width === nothing || banded_lu ||
                 append!(effective_options, ["-pc_factor_mat_ordering_type", "rcm"])
             adaptive || append!(effective_options, ["-ts_adapt_type", "none"])
+            # glle weighs its error with tolerances of its own; passed on, a loose one can
+            # make its controller fail where its defaults succeed, so the user is told instead.
+            if _ts_type(alg) == "glle" && (reltol !== nothing || abstol !== nothing)
+                push!(
+                    setup_warnings,
+                    "`glle` picks its steps with its own controller and tolerances, so " *
+                        "reltol/abstol have no effect; set `-ts_gl_rtol` and `-ts_gl_atol` " *
+                        "in `petsc_options` instead",
+                )
+                @warn setup_warnings[end]
+            end
             forced = force_dtmin && dtmin !== nothing && dtmin != 0
             forced &&
                 append!(effective_options, ["-ts_adapt_dt_min", _option(abs(R(dtmin)))])
