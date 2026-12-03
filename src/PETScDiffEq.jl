@@ -2437,6 +2437,13 @@ _failed_step(e, h) =
 _verbosity(v::SciMLLogging.AbstractVerbosityPreset) = DiffEqBase.DEVerbosity(v)
 _verbosity(v) = v
 
+# The interpolant is built from the saved points alone, as OrdinaryDiffEq warns.
+_warn_dense_saveat(verbose) = SciMLLogging.@SciMLMessage(
+    "Dense output is incompatible with saveat. Please use the SavingCallback from the " *
+        "Callback Library to mix the two behaviors.",
+    _verbosity(verbose), :dense_output_saveat,
+)
+
 function _ends_early(alg, why, verbose)
     SciMLLogging.@SciMLMessage(
         "`$(_warn_name(alg))` ends here because $why", _verbosity(verbose), :instability,
@@ -6737,6 +6744,9 @@ function _setup_problem(
             ),
         )
     end
+    verbose = get(kwargs, :verbose, true)
+    dense_saveat = dense_out && !no_saveat
+    dense_saveat && _warn_dense_saveat(verbose)
     clone = dm === nothing ? nothing : _clone_dm(petsclib, dm)
     # The state of a DynamicalODEProblem is the DM's vector twice over, [v; u] on each rank.
     pair = dyn && clone !== nothing
@@ -7215,7 +7225,7 @@ function _setup_problem(
                 h.again = (;
                     alg, initializealg, dt = dt_given ? dt : nothing, dtmin, dtmax, force_dtmin,
                     save_args, dt_args, estimates, est_calls, step_limit, hook = Ref{Any}(nothing),
-                    warnings = setup_warnings,
+                    warnings = setup_warnings, dense_saveat, verbose,
                     dt0 = LibPETSc.TSGetTimeStep(petsclib, ts),
                 )
             end
@@ -9581,6 +9591,7 @@ function _reuse!(
     a.hook[] = nothing
     # A new setup would warn again.
     foreach(m -> @warn(m), a.warnings)
+    a.dense_saveat && _warn_dense_saveat(a.verbose)
     return true
 end
 

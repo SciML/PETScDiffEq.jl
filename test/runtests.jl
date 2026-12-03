@@ -10399,6 +10399,26 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
         )
     end
 
+    @testset "dense output with saveat warns, as OrdinaryDiffEq does" begin
+        prob = SciMLBase.ODEProblem(decay!, [1.0], (0.0, 1.0))
+        alg = PETScDiffEq.TSRK("5dp")
+        toggle = (:warn, r"dense_output_saveat")
+        @test_logs toggle SciMLBase.solve(prob, alg; saveat = 0.25, dense = true)
+        @test_logs toggle SciMLBase.init(prob, alg; saveat = [0.3], dense = true)
+        for kw in ((; saveat = 0.25), (; dense = true))
+            @test_logs min_level = Logging.Warn SciMLBase.solve(prob, alg; kw...)
+        end
+        quiet = PETScDiffEq.DiffEqBase.DEVerbosity(PETScDiffEq.DiffEqBase.SciMLLogging.None())
+        @test_logs min_level = Logging.Warn SciMLBase.solve(
+            prob, alg; saveat = 0.25, dense = true, verbose = quiet,
+        )
+        # Each trajectory warns, as on a fresh setup, when the ensemble reuses its TS.
+        @test_logs toggle toggle SciMLBase.solve(
+            SciMLBase.EnsembleProblem(prob), alg, SciMLBase.EnsembleSerial();
+            trajectories = 2, saveat = 0.25, dense = true,
+        )
+    end
+
     @testset "error norms follow OrdinaryDiffEq's defaults and switches" begin
         known = SciMLBase.ODEFunction(decay!; analytic = (u0, p, t) -> u0 .* exp(-t))
         prob = SciMLBase.ODEProblem(known, [1.0], (0.0, 1.0))
