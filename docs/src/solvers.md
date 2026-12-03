@@ -22,7 +22,10 @@ in `integrator.opts`, as `-ts_max_steps` replaces `maxiters`. PETSc ignores a na
 know, and the options of a type or object the solve does not use, such as `-ts_rosw_type` in
 `TSRK`, so once a solve or an integrator ends, a warning names those PETSc never read, once
 for each such set of names. `-options_left` has no effect in `petsc_options`, since PETSc reads
-it from its global options alone.
+it from its global options alone. Five options are refused with an `ArgumentError` at `solve`, since they
+work against `tspan` or need a setup call this package does not make: `-ts_init_time` and
+`-ts_max_time` (change `tspan` instead), `-ts_exact_final_time stepover`, and
+`-ts_adapt_type cfl` and `history`.
 
 Only `TSARKIMEX` treats the two parts of a `SplitODEProblem` differently. The other solvers
 that take an `ODEProblem` take a `SplitODEProblem` as the sum of its parts.

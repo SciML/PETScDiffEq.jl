@@ -1759,6 +1759,19 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             integ = SciMLBase.init(prob, basic; dt = 0.1, adaptive = false)
             @test_throws "the options pick `-ts_adapt_type`" (integ.opts.adaptive = false)
         end
+
+        @testset "adaptive = true is refused for a method with no error estimate" begin
+            for alg in (PETScDiffEq.TSRK("4"), PETScDiffEq.TSImplicit("cn"))
+                integ = SciMLBase.init(prob, alg; dt = 0.1)
+                SciMLBase.step!(integ)
+                @test_throws "has no embedded error estimate" (integ.opts.adaptive = true)
+                @test !integ.opts.adaptive
+                integ.opts.adaptive = false
+                t = integ.t
+                SciMLBase.step!(integ)
+                @test integ.t - t ≈ 0.1
+            end
+        end
     end
 
     @testset "d_discontinuities and force_dtmin as OrdinaryDiffEq has them" begin
@@ -2706,7 +2719,7 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
     end
 
     @testset "PETSc types this package cannot drive are refused" begin
-        for t in ("alpha2", "basicsymplectic", "discgrad", "eimex", "mimex", "mprk", "pseudo")
+        for t in ("alpha2", "basicsymplectic", "discgrad", "mimex", "mprk", "pseudo")
             @test_throws ArgumentError PETScDiffEq.TSGeneric(t)
             @test_throws ArgumentError PETScDiffEq.TSGeneric(t; explicit = true)
             why = "PETScDiffEq cannot drive `$t`"
@@ -2724,6 +2737,27 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             @test PETScDiffEq.TSGeneric(t).ts_type == t
         end
         @test_throws "`irk` is an implicit PETSc type" PETScDiffEq.TSGeneric("irk"; explicit = true)
+    end
+
+    @testset "eimex runs on the implicit residual alone" begin
+        f!(du, u, p, t) = (du .= -u .^ 2; nothing)
+        prob = SciMLBase.ODEProblem(f!, [1.0, 2.0], (0.0, 2.0))
+        alg = PETScDiffEq.TSGeneric("eimex", ["-ts_eimex_max_rows", "3"])
+        errs = [
+            norm(SciMLBase.solve(prob, alg; dt, adaptive = false).u[end] - [1 / 3, 2 / 5], Inf)
+                for dt in (0.125, 0.0625)
+        ]
+        @test log2(errs[1] / errs[2]) > 2.5
+        @test_throws "`eimex` is an implicit PETSc type and integrates to zero" SciMLBase.solve(
+            prob, PETScDiffEq.TSRK("4", ["-ts_type", "eimex"]); dt = 0.125, adaptive = false,
+        )
+        @test_throws ArgumentError SciMLBase.solve(
+            prob, PETScDiffEq.TSGeneric("eimex"; explicit = true); dt = 0.125, adaptive = false,
+        )
+        @test SciMLBase.solve(
+            prob, PETScDiffEq.TSImplicit("beuler", ["-ts_type", "eimex"]); dt = 0.125,
+            adaptive = false,
+        ).retcode == SciMLBase.ReturnCode.Success
     end
 
     @testset "glle, which PETSc runs only as a whole solve" begin
@@ -2775,10 +2809,56 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             @test_throws why SciMLBase.solve(single, glle; dt = 0.1f0, adaptive = false)
     end
 
+    @testset "glee refuses to go on from a state it did not step to" begin
+        prob = SciMLBase.ODEProblem(decay!, [1.0], (0.0, 1.0))
+        glee = PETScDiffEq.TSGeneric("glee"; explicit = true)
+        fixed = (dt = 0.01, adaptive = false)
+        why = "PETSc's `glee` steps from vectors of its own"
+        jump = SciMLBase.DiscreteCallback((u, t, integ) -> t == 0.37, integ -> (integ.u .+= 1))
+        idle = SciMLBase.DiscreteCallback((u, t, integ) -> t == 0.37, integ -> nothing)
+        event = SciMLBase.ContinuousCallback((u, t, integ) -> t - 0.375, integ -> nothing)
+        sets = SciMLBase.DiscreteCallback(
+            (u, t, integ) -> false, integ -> nothing;
+            initialize = (c, u, t, integ) -> (integ.u .= 2.0; SciMLBase.u_modified!(integ, true)),
+        )
+        for (alg, kw) in (
+                (glee, (; callback = jump, tstops = [0.37])), (glee, (; callback = event)),
+                (glee, (; callback = sets)),
+                (PETScDiffEq.TSRK("4", ["-ts_type", "glee"]), (; callback = jump, tstops = [0.37])),
+            )
+            @test_throws why SciMLBase.solve(prob, alg; fixed..., kw...)
+        end
+        @test_throws why SciMLBase.solve(
+            prob, glee; dt = 0.5, isoutofdomain = (u, p, t) -> t > 0.3 && t - floor(t * 10) / 10 > 0.05,
+        )
+        sol = SciMLBase.solve(prob, glee; fixed..., callback = idle, tstops = [0.37])
+        @test sol.retcode == SciMLBase.ReturnCode.Success
+        @test sol.u[end][1] ≈ exp(-1) rtol = 1.0e-6
+        # An event that ends the solve never steps on from the state it rolls back to.
+        stop = SciMLBase.ContinuousCallback((u, t, integ) -> t - 0.375, SciMLBase.terminate!)
+        sol = SciMLBase.solve(prob, glee; fixed..., callback = stop)
+        @test sol.t[end] ≈ 0.375
+        @test sol.u[end][1] ≈ exp(-0.375) rtol = 1.0e-6
+        integ = SciMLBase.init(prob, glee; fixed...)
+        SciMLBase.step!(integ)
+        SciMLBase.set_u!(integ, copy(integ.u))
+        @test_throws why SciMLBase.set_u!(integ, integ.u .+ 1)
+        SciMLBase.step!(integ)
+        @test integ.u[1] ≈ exp(-0.02) rtol = 1.0e-6
+        integ.u .+= 1
+        @test_throws why SciMLBase.step!(integ)
+        SciMLBase.reinit!(integ, [3.0])
+        SciMLBase.step!(integ)
+        SciMLBase.change_t_via_interpolation!(integ, integ.t - 0.005, Val{true})
+        @test_throws why SciMLBase.step!(integ)
+        SciMLBase.reinit!(integ, [3.0])
+        @test SciMLBase.solve!(integ).u[end][1] ≈ 3exp(-1) rtol = 1.0e-6
+    end
+
     @testset "the same types are refused when an option selects them" begin
         prob = SciMLBase.ODEProblem(decay!, [1.0], (0.0, 1.0))
         solve_at(alg; kw...) = SciMLBase.solve(prob, alg; dt = 0.1, adaptive = false, kw...)
-        for t in ("alpha2", "basicsymplectic", "discgrad", "eimex", "mimex", "mprk", "pseudo"), alg in (
+        for t in ("alpha2", "basicsymplectic", "discgrad", "mimex", "mprk", "pseudo"), alg in (
                     PETScDiffEq.TSImplicit("beuler", ["-ts_type", t]),
                     PETScDiffEq.TSRK("4", ["-ts_type=$t"]),
                     PETScDiffEq.TSGeneric("glee", ["-TS_TYPE", t]; explicit = true),
@@ -3517,6 +3597,16 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             @test_throws "2 zero rows and 1 zero columns" SciMLBase.solve(
                 skew, PETScDiffEq.TSImplicit("bdf"); initializealg = brown,
             )
+            for (atol, what) in ((NaN, "NaN"), (-1.0, "negative"))
+                init = DiffEqBase.BrownFullBasicInit(; abstol = atol)
+                msg = "`BrownFullBasicInit`'s `abstol` is $what"
+                @test_throws msg SciMLBase.solve(
+                    mass(bad), PETScDiffEq.TSImplicit("bdf"); initializealg = init,
+                )
+                @test_throws msg SciMLBase.solve(
+                    dae(bad, zeros(3)), PETScDiffEq.TSDAE(); initializealg = init,
+                )
+            end
         end
 
         @testset "both solve on a communicator of one rank" begin
@@ -7103,6 +7193,29 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             end
         end
 
+        @testset "callbacks after a terminate! at the same time still run" begin
+            still = SciMLBase.ODEProblem((du, u, p, t) -> fill!(du, 0), [0.0], (0.0, 1.0))
+            at(t0) = (u, t, integ) -> t == t0
+            write = SciMLBase.DiscreteCallback(at(0.5), integ -> (integ.u[1] = 7.0))
+            success = SciMLBase.DiscreteCallback(
+                at(0.5), integ -> SciMLBase.terminate!(integ, SciMLBase.ReturnCode.Success),
+            )
+            event = SciMLBase.ContinuousCallback((u, t, integ) -> t - 0.4, SciMLBase.terminate!)
+            bump = SciMLBase.DiscreteCallback((u, t, integ) -> t > 0.3, integ -> (integ.u[1] += 1))
+            kw = (dt = 0.25, adaptive = false, tstops = [0.5])
+            for cbs in (
+                    (SciMLBase.DiscreteCallback(at(0.5), SciMLBase.terminate!), write),
+                    (SciMLBase.DiscreteCallback(at(0.5), SciMLBase.terminate!), write, success),
+                    (event, bump),
+                )
+                cb = SciMLBase.CallbackSet(cbs...)
+                sol = SciMLBase.solve(still, PETScDiffEq.TSRK("4"); kw..., callback = cb)
+                ref = SciMLBase.solve(still, Tsit5(); kw..., callback = cb)
+                @test sol.retcode == ref.retcode
+                @test sol.t == ref.t && sol.u == ref.u
+            end
+        end
+
         @testset "initialize and finalize run" begin
             n_init, n_final = Ref(0), Ref(0)
             cb = SciMLBase.ContinuousCallback(
@@ -10585,6 +10698,11 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             @test_throws msg SciMLBase.solve(prob, alg; kw...)
             @test_throws msg SciMLBase.init(prob, alg; kw...)
         end
+        for force_dtmin in (false, true)
+            integ = SciMLBase.init(prob, alg; dtmin = 1.0e-3, force_dtmin)
+            @test_throws "`dtmin` is NaN" integ.opts.dtmin = NaN
+            @test integ.opts.dtmin == 1.0e-3
+        end
         integ = SciMLBase.init(prob, alg)
         @test_throws "`set_proposed_dt!` was given a NaN step" SciMLBase.set_proposed_dt!(
             integ, NaN,
@@ -13182,6 +13300,29 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             ]
             @test isapprox(log2(errs[1] / errs[2]), SciMLBase.alg_order(alg); atol = 0.2)
         end
+        # TSGeneric's order is the one the running TS has, defaults and options included.
+        for (t, o, explicit) in (
+                ("rk", String[], true), ("rk", ["-ts_rk_type", "5dp"], true),
+                ("rosw", String[], false), ("rosw", ["-ts_rosw_type=rodaspr"], false),
+                ("arkimex", String[], false), ("irk", ["-ts_irk_nstages", "2"], false),
+                ("theta", String[], false), ("theta", ["-ts_theta_theta", "1"], false),
+                ("bdf", String[], false), ("bdf", ["-ts_bdf_order", "4"], false),
+                ("beuler", String[], false), ("cn", String[], false),
+            )
+            alg = PETScDiffEq.TSGeneric(t, o; explicit)
+            integ = SciMLBase.init(prob, alg; dt = 0.01)
+            h = integ.h
+            @test SciMLBase.alg_order(alg) ==
+                PETScDiffEq._running_order(h.petsclib, h.ts, h.ctx.alg_name)
+            SciMLBase.solve!(integ)
+        end
+        @test_throws ArgumentError SciMLBase.alg_order(PETScDiffEq.TSGeneric("euler"; explicit = true))
+        integral = DiffEqCallbacks.IntegratingCallback(
+            (out, u, t, integ) -> (out .= u), DiffEqCallbacks.IntegrandValues(Float64, Vector{Float64}),
+            zeros(1),
+        )
+        sol = SciMLBase.solve(prob, PETScDiffEq.TSGeneric("bdf"); callback = integral)
+        @test sol.retcode == SciMLBase.ReturnCode.Success
     end
 
     @testset "alg_order of TSARKIMEX's DIRK tableaux" begin
