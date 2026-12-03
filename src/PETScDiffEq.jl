@@ -4050,8 +4050,7 @@ end
 # An AutoSpecialize ODEFunction, a Vector{Float64} state and a Float64 time span.
 _wraps_functions(prob) =
     prob.u0 isa Vector{Float64} && prob.tspan isa Tuple{Float64, Float64} &&
-    prob.f isa SciMLBase.ODEFunction &&
-    SciMLBase.specialization(prob.f) === SciMLBase.AutoSpecialize
+    prob.f isa (SciMLBase.ODEFunction{IIP, SciMLBase.AutoSpecialize} where {IIP})
 
 _wrapped_jac(j, ::P) where {P} = FunctionWrappers.FunctionWrapper{
     Nothing, Tuple{Matrix{Float64}, Vector{Float64}, P, Float64},
