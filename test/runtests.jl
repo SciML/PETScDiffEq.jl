@@ -670,18 +670,26 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             exit(2)
         f!(du, u, p, t) = (du[1] = -u[1]; nothing)
         prob = SciMLBase.ODEProblem(f!, [1.0], (0.0, 1.0))
+        """
+        rk = """
         SciMLBase.solve(prob, PETScDiffEq.TSRK())
         cb = SciMLBase.ContinuousCallback((u, t, integ) -> u[1] - 0.5, integ -> nothing)
         SciMLBase.solve(prob, PETScDiffEq.TSRK(); callback = cb)
-        SciMLBase.solve(prob, PETScDiffEq.TSRosW())
         """
-        trace = tempname()
+        rosw = "SciMLBase.solve(prob, PETScDiffEq.TSRosW())"
         # Coverage turns off the native code in package images.
         flags = `--code-coverage=none --track-allocation=none --pkgimages=yes`
-        cmd = `$(Base.julia_cmd()) $flags --project=$(Base.active_project())
-            --trace-compile=$trace -e $script`
-        @test success(pipeline(cmd; stdout = devnull, stderr = devnull))
-        @test count(l -> occursin("PETScDiffEq.", l), readlines(trace)) < 25
+        function trace_count(solves)
+            return mktempdir() do dir
+                trace = joinpath(dir, "trace")
+                cmd = `$(Base.julia_cmd()) $flags --project=$(Base.active_project())
+                    --trace-compile=$trace -e $(script * solves)`
+                @test success(pipeline(cmd; stdout = devnull, stderr = devnull))
+                return count(l -> occursin("PETScDiffEq.", l), eachline(trace))
+            end
+        end
+        @test trace_count(rk) < 15
+        @test trace_count(rosw) < 20
     end
 
     @testset "precompile workload" begin
