@@ -7238,6 +7238,36 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             @test n_final[] == 1
         end
 
+        @testset "continuous callbacks initialize and finalize first, as in OrdinaryDiffEq" begin
+            calls = String[]
+            logged(name, f = (c, u, t, integ) -> nothing) = (
+                initialize = (c, u, t, integ) -> (push!(calls, "init $name"); f(c, u, t, integ)),
+                finalize = (c, u, t, integ) -> (push!(calls, "final $name"); nothing),
+            )
+            set2(c, u, t, integ) = (u[1] = 2; SciMLBase.derivative_discontinuity!(integ, true))
+            triple(c, u, t, integ) = (u[1] *= 3; SciMLBase.derivative_discontinuity!(integ, true))
+            dc = SciMLBase.DiscreteCallback(
+                (u, t, integ) -> false, integ -> nothing; logged("disc", triple)...,
+            )
+            cc = SciMLBase.ContinuousCallback(
+                (u, t, integ) -> 1.0, integ -> nothing; logged("cont", set2)...,
+            )
+            still = SciMLBase.ODEProblem(
+                (du, u, p, t) -> fill!(du, 0), [1.0], (0.0, 1.0);
+                callback = SciMLBase.CallbackSet(dc, cc),
+            )
+            function run(alg)
+                empty!(calls)
+                integ = SciMLBase.init(still, alg; dt = 0.25, adaptive = false)
+                first = SciMLBase.solve!(integ).u[end][1]
+                SciMLBase.reinit!(integ, [1.0])
+                return first, SciMLBase.solve!(integ).u[end][1], copy(calls)
+            end
+            @test run(PETScDiffEq.TSRK("4")) == run(Tsit5())
+            @test run(Tsit5()) ==
+                (6.0, 6.0, repeat(["init cont", "init disc", "final cont", "final disc"], 2))
+        end
+
         @testset "in a CallbackSet beside a discrete callback" begin
             hits, ticks = Float64[], Float64[]
             discrete = SciMLBase.DiscreteCallback(
