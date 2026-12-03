@@ -2260,6 +2260,26 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
     end
 
     @testset "reinit!" begin
+        @testset "a DAE given a state goes on from the derivative it holds" begin
+            local residual!(r, du, u, p, t) = (r[1] = du[1] - t; r[2] = u[2] - 2u[1]; nothing)
+            local dae = SciMLBase.DAEProblem(
+                residual!, [0.0, 0.0], [0.0, 0.0], (0.0, 1.0); differential_vars = [true, false],
+            )
+            for alg in (PETScDiffEq.TSDAE("beuler"), PETScDiffEq.TSDAE("bdf"))
+                local integ = SciMLBase.init(
+                    dae, alg; dt = 0.5, adaptive = false, initializealg = SciMLBase.CheckInit(),
+                )
+                SciMLBase.solve!(integ)
+                SciMLBase.reinit!(integ, copy(integ.u); t0 = 1.0, tf = 2.0)
+                local sol = SciMLBase.solve!(integ)
+                @test sol.retcode == SciMLBase.ReturnCode.Success
+                @test sol.u[end][2] == 2 * sol.u[end][1]
+                # Without a state it starts from the problem's du0, as OrdinaryDiffEq does.
+                @test_throws SciMLBase.CheckInitFailureError SciMLBase.reinit!(
+                    integ; t0 = 1.0, tf = 2.0,
+                )
+            end
+        end
         @testset "the new start is written into the arrays the integrator holds" begin
             for u0 in ([1.0, 2.0], [1.0 2.0; 3.0 4.0])
                 prob = SciMLBase.ODEProblem(decay!, u0, (0.0, 1.0))

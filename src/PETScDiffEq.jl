@@ -9595,6 +9595,7 @@ function _reinit_unlocked(
         ),
     )
     tstops, d_discontinuities = _times(R, tstops), _times(R, d_discontinuities)
+    given = u0 !== integ.prob.u0
     u0 = _in_shape(integ.prob.u0, u0)
     old = integ.h
     dt = reset_dt === false ? _proposed_dt_unlocked(integ) : nothing
@@ -9602,6 +9603,9 @@ function _reinit_unlocked(
         integ.prob; u0 = _retype(integ.prob.u0, u0), tspan = _retype(integ.prob.tspan, (t0, tf)),
         p = integ.p,
     )
+    # As in OrdinaryDiffEq, a DAE given a state goes on from the derivative it holds.
+    given && prob isa SciMLBase.DAEProblem &&
+        (prob = SciMLBase.remake(prob; du0 = _retype(prob.du0, copy(_checked_du(integ)))))
     written = getfield(integ.opts, :written)
     # No setter sees a tolerance vector written in place, so compare it with the one set up.
     moved = filter(
