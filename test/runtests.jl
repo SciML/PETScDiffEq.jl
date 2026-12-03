@@ -376,7 +376,7 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             integ = SciMLBase.init(problem(span), fourth; dt = 0.025, adaptive = false)
             SciMLBase.step!(integ)
             SciMLBase.step!(integ)
-            SciMLBase.change_t_via_interpolation!(integ, 0.04)
+            SciMLBase.change_t_via_interpolation!(integ, 0.04, Val{true})
             @test err(SciMLBase.solve!(integ)) < 1.0e-7
 
             SciMLBase.reinit!(integ, [exact(1.0)]; t0 = 1.0, tf = 2.0)
@@ -2862,7 +2862,7 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
         @test_throws why SciMLBase.step!(integ)
         SciMLBase.reinit!(integ, [3.0])
         SciMLBase.step!(integ)
-        SciMLBase.change_t_via_interpolation!(integ, integ.t - 0.005)
+        SciMLBase.change_t_via_interpolation!(integ, integ.t - 0.005, Val{true})
         @test_throws why SciMLBase.step!(integ)
         SciMLBase.reinit!(integ, [3.0])
         @test SciMLBase.solve!(integ).u[end][1] ≈ 3exp(-1) rtol = 1.0e-6
@@ -2888,12 +2888,16 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
                 prob, alg; dt = 0.1, adaptive = false,
             )
         end
-        for alg in (
-                PETScDiffEq.TSRK("4", ["-ts_type", "irk"]),
-                PETScDiffEq.TSGeneric("euler", ["-ts_type=irk"]; explicit = true),
-            )
-            @test_throws "`irk` is an implicit PETSc type" solve_at(alg)
+        for t in ("irk", "beuler", "bdf", "theta", "arkimex", "rosw", "alpha"), alg in (
+                    PETScDiffEq.TSRK("4", ["-ts_type", t]),
+                    PETScDiffEq.TSGeneric("euler", ["-ts_type=$t"]; explicit = true),
+                )
+            @test_throws "`$t` is an implicit PETSc type" solve_at(alg)
         end
+        pair = SciMLBase.ODEProblem(decay!, [1.0, 1.0], (0.0, 1.0))
+        @test_throws "`beuler` is an implicit PETSc type" SciMLBase.solve(
+            pair, PETScDiffEq.TSMPRK([1], "p2", ["-ts_type", "beuler"]); dt = 0.1,
+        )
         sol = solve_at(PETScDiffEq.TSRK("4", ["-ts_type", "glee"]))
         @test sol.retcode == SciMLBase.ReturnCode.Success
         @test abs(sol.u[end][1] - exp(-1)) < 1.0e-3
@@ -5987,6 +5991,24 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             @test integ.t > 0
         end
 
+        @testset "tolerances that are both zero are refused" begin
+            off = "`abstol` and `reltol` are both zero"
+            @test_throws off SciMLBase.solve(prob, alg; abstol = 0.0, reltol = 0.0)
+            @test_throws "$off for a component" SciMLBase.solve(
+                prob, alg; abstol = [1.0e-8, 0.0], reltol = 0.0,
+            )
+            @test SciMLBase.solve(prob, alg; abstol = [1.0e-8, 0.0]).retcode ==
+                SciMLBase.ReturnCode.Success
+            @test SciMLBase.solve(prob, alg; abstol = 0.0, reltol = 1.0e-6).retcode ==
+                SciMLBase.ReturnCode.Success
+            integ = SciMLBase.init(prob, alg; reltol = 0.0)
+            @test_throws off integ.opts.abstol = 0.0
+            @test integ.opts.abstol == 1.0e-6
+            integ.opts.abstol = [1.0e-8, 1.0e-8]
+            integ.opts.abstol[2] = 0.0
+            @test_throws "$off for a component" SciMLBase.step!(integ)
+        end
+
         @testset "a non-adaptive method still warns" begin
             @test_logs (:warn,) match_mode = :any SciMLBase.solve(
                 prob, PETScDiffEq.TSImplicit("beuler"); dt = 1.0e-3,
@@ -6982,6 +7004,21 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             @test proposed[2] ≈ proposed[1] / 100
         end
 
+        @testset "a fixed-step solve goes on at dt after an event at a tstop" begin
+            local ramp = SciMLBase.ODEProblem(
+                (du, u, p, t) -> (du .= 1.0; nothing), [0.0, 0.0], (0.0, 1.0),
+            )
+            local kick = SciMLBase.ContinuousCallback((u, t, i) -> t - 0.6, i -> (i.u[2] += 1.0))
+            local fixed_at = (; dt = 0.25, adaptive = false, tstops = [0.6])
+            for alg in (PETScDiffEq.TSRK("4"), PETScDiffEq.TSImplicit("beuler"))
+                local plain = SciMLBase.solve(ramp, alg; fixed_at...)
+                local kicked = SciMLBase.solve(ramp, alg; fixed_at..., callback = kick)
+                @test kicked.t[(end - 2):end] ≈ [0.6, 0.85, 1.0]
+                @test kicked.t[kicked.t .> 0.6] ≈ plain.t[plain.t .> 0.6]
+                @test kicked.u[end] ≈ [1.0, 2.0]
+            end
+        end
+
         @testset "the affect! sees the relaxed step and its own proposal is kept" begin
             for vector in (false, true)
                 seen = map((1, 0.5)) do dtrelax
@@ -7114,7 +7151,9 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             )
             none = SciMLBase.solve(prob, PETScDiffEq.TSRK("5dp"); dt = 0.1, callback = cb)
             @test quiet == hits
-            @test !(hits[1] in none.t)
+            # As in OrdinaryDiffEq, a solve that saves every step keeps the state before it.
+            j = findfirst(==(hits[1]), none.t)
+            @test count(==(hits[1]), none.t) == 1 && abs(none.u[j][1] - 0.5) < 1.0e-8
         end
 
         @testset "a saveat on the root is not saved twice" begin
@@ -7216,6 +7255,19 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             end
         end
 
+        @testset "a saving solve keeps the state before every event's affect!" begin
+            ramp = SciMLBase.ODEProblem((du, u, p, t) -> (du .= 1.0; nothing), [0.0], (0.0, 1.0))
+            for sp in ((false, true), (false, false)), kw in ((;), (; dense = false))
+                cb = SciMLBase.ContinuousCallback(
+                    (u, t, integ) -> t - 0.6, integ -> (integ.u[1] += 10.0); save_positions = sp,
+                )
+                run(alg) = SciMLBase.solve(ramp, alg; dt = 0.25, adaptive = false, callback = cb, kw...)
+                sol, ref = run(PETScDiffEq.TSRK("4")), run(Tsit5())
+                @test sol.t ≈ ref.t && sol.u ≈ ref.u
+                @test sol(0.55)[1] ≈ 0.55
+            end
+        end
+
         @testset "callbacks after a terminate! at the same time still run" begin
             still = SciMLBase.ODEProblem((du, u, p, t) -> fill!(du, 0), [0.0], (0.0, 1.0))
             at(t0) = (u, t, integ) -> t == t0
@@ -7307,6 +7359,33 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             @test !isempty(hits)
             @test hits[1] > log(2.0)
             @test abs(hits[1] - 0.7) < 1.0e-8
+        end
+
+        @testset "rootfind = NoRootFind looks at interp_points as OrdinaryDiffEq does" begin
+            ramp = SciMLBase.ODEProblem((du, u, p, t) -> (du .= 1.0), [0.0], (0.0, 1.0))
+            twice(a, b) = (u, t, integ) -> (t - a) * (t - b)
+            for (cond, points, dt) in (
+                    (twice(0.25, 0.75), 21, 1.0), (twice(0.26, 0.74), 21, 1.0),
+                    (twice(0.26, 0.74), 5, 1.0), (twice(0.26, 0.74), 2, 1.0),
+                    ((u, t, integ) -> t - 0.26, 5, 1.0), (twice(0.6, 0.9), 11, 0.5),
+                )
+                cb = SciMLBase.ContinuousCallback(
+                    cond, SciMLBase.terminate!; rootfind = SciMLBase.NoRootFind,
+                    interp_points = points,
+                )
+                kw = (; dt, adaptive = false, callback = cb)
+                sol = SciMLBase.solve(ramp, PETScDiffEq.TSRK("4"); kw...)
+                ref = SciMLBase.solve(ramp, Tsit5(); kw...)
+                @test sol.retcode == ref.retcode
+                @test sol.t == ref.t
+            end
+            vec = SciMLBase.VectorContinuousCallback(
+                (out, u, t, integ) -> (out[1] = (t - 0.26) * (t - 0.74); out[2] = 1.0),
+                (integ, idx) -> SciMLBase.terminate!(integ), 2;
+                rootfind = SciMLBase.NoRootFind, interp_points = 11,
+            )
+            sol = SciMLBase.solve(ramp, PETScDiffEq.TSRK("4"); dt = 1.0, adaptive = false, callback = vec)
+            @test sol.t == [0.0, 0.3, 0.3]
         end
 
         @testset "without root finding a repeat is judged against zero" begin
@@ -10063,7 +10142,7 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             SciMLBase.terminate!(integ)
 
             integ = halfway(prob)
-            SciMLBase.change_t_via_interpolation!(integ, 0.45)
+            SciMLBase.change_t_via_interpolation!(integ, 0.45, Val{true})
             @test integ(0.42) == expected(integ, 0.42, (u, t) -> -u)
             SciMLBase.terminate!(integ)
 
@@ -10413,6 +10492,26 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
         @test_logs min_level = Logging.Warn SciMLBase.solve(differentiated, alg; dt = 0.1)
         @test_logs min_level = Logging.Warn SciMLBase.solve!(
             SciMLBase.init(differentiated, alg; dt = 0.1),
+        )
+    end
+
+    @testset "dense output with saveat warns, as OrdinaryDiffEq does" begin
+        prob = SciMLBase.ODEProblem(decay!, [1.0], (0.0, 1.0))
+        alg = PETScDiffEq.TSRK("5dp")
+        toggle = (:warn, r"dense_output_saveat")
+        @test_logs toggle SciMLBase.solve(prob, alg; saveat = 0.25, dense = true)
+        @test_logs toggle SciMLBase.init(prob, alg; saveat = [0.3], dense = true)
+        for kw in ((; saveat = 0.25), (; dense = true))
+            @test_logs min_level = Logging.Warn SciMLBase.solve(prob, alg; kw...)
+        end
+        quiet = PETScDiffEq.DiffEqBase.DEVerbosity(PETScDiffEq.DiffEqBase.SciMLLogging.None())
+        @test_logs min_level = Logging.Warn SciMLBase.solve(
+            prob, alg; saveat = 0.25, dense = true, verbose = quiet,
+        )
+        # Each trajectory warns, as on a fresh setup, when the ensemble reuses its TS.
+        @test_logs toggle toggle SciMLBase.solve(
+            SciMLBase.EnsembleProblem(prob), alg, SciMLBase.EnsembleSerial();
+            trajectories = 2, saveat = 0.25, dense = true,
         )
     end
 
@@ -11540,7 +11639,7 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             @test integ.sol.stats.nf > 0
             saved, exactly = SciMLBase.savevalues!(integ)
             @test (saved, exactly) == (false, false)
-            SciMLBase.change_t_via_interpolation!(integ, (integ.tprev + integ.t) / 2)
+            SciMLBase.change_t_via_interpolation!(integ, (integ.tprev + integ.t) / 2, Val{true})
             @test integ.dt == integ.t - integ.tprev
             @test integ(integ.t - integ.dt) == integ.uprev
 
@@ -12350,10 +12449,21 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
                 integ = SciMLBase.init(prob, PETScDiffEq.TSRK("5dp"); dt = 0.1, adaptive = false)
                 SciMLBase.step!(integ)
                 SciMLBase.step!(integ)
+                @test_throws "cannot change t to 0.15, the solution already holds a point at 0.2" SciMLBase.change_t_via_interpolation!(
+                    integ, 0.15, Val{false}, nothing,
+                )
+                @test integ.t == 0.2
+                SciMLBase.terminate!(integ)
+
+                integ = SciMLBase.init(
+                    prob, PETScDiffEq.TSRK("5dp"); dt = 0.1, adaptive = false, save_everystep = false,
+                )
+                SciMLBase.step!(integ)
+                SciMLBase.step!(integ)
                 SciMLBase.change_t_via_interpolation!(integ, 0.15, Val{false}, nothing)
                 @test integ.t == 0.15
                 @test abs(integ.u[1] - exp(-0.15)) < 1.0e-8
-                SciMLBase.terminate!(integ)
+                @test SciMLBase.solve!(integ).t == [0.0, 1.0]
 
                 integ = SciMLBase.init(prob, PETScDiffEq.TSRK("5dp"); dt = 0.1, adaptive = false)
                 SciMLBase.step!(integ)
