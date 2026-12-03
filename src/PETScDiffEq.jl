@@ -7403,12 +7403,11 @@ end
 # TSSolve opens the -ts_view viewer only after its last step, which a viewer that cannot
 # open would then lose, so it is opened once here, where the options are refused.
 function _open_ts_view(pl, comm)
-    name = _petsc_version(pl) >= v"3.23" ? :PetscOptionsCreateViewer : :PetscOptionsGetViewer
     viewer, format = Ref{Ptr{Cvoid}}(C_NULL), Ref{Cint}(0)
     set = Ref{LibPETSc.PetscBool}(LibPETSc.PETSC_FALSE)
     _check_code(
         ccall(
-            _symbol(pl, name), _Err,
+            _symbol(pl, :PetscOptionsCreateViewer), _Err,
             (
                 MPI.API.MPI_Comm, Ptr{Cvoid}, Ptr{Cchar}, Cstring, Ptr{Ptr{Cvoid}}, Ptr{Cint},
                 Ptr{LibPETSc.PetscBool},
