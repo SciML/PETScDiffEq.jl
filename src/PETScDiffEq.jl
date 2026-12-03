@@ -7115,6 +7115,8 @@ function _setup_problem(
                 _set_ksp_type!(petsclib, ts, "gmres")
             end
             adapts = _adapts(running)
+            # PETSc's theta types estimate their error under any adaptor but `none`, their default.
+            !fixed && first(split(running)) in ("beuler", "cn", "theta") && (adapts = true)
             # glle reports `none` but steps with its own controller unless an option sets
             # `-ts_adapt_type`, of which it takes only `none`.
             adapting = !fixed || running == "glle" &&
@@ -7182,8 +7184,8 @@ function _setup_problem(
                 ctx.hermite = !has_mass && !is_dae
                 ctx.interpolates = nothing
                 ctx.alg_name = running
-                ctx.adapts = _adapts(running)
             end
+            ctx.adapts = adapts
             tableau = _tableau_name(petsclib, ts, running)
             if _implicit_first_stage(tableau)
                 ctx.interpolates = false

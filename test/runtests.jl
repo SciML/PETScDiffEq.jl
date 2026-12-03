@@ -1760,6 +1760,23 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             @test_throws "the options pick `-ts_adapt_type`" (integ.opts.adaptive = false)
         end
 
+        @testset "a theta type under an adaptor adapts on PETSc's estimate" begin
+            local calls = Ref(0)
+            local inside(u, p, t) = (calls[] += 1; false)
+            for sub in ("cn", "beuler", "theta")
+                local alg = PETScDiffEq.TSImplicit(sub, ["-ts_adapt_type", "basic"])
+                calls[] = 0
+                local integ = @test_logs min_level = Logging.Warn SciMLBase.init(
+                    prob, alg; dt = 0.1, reltol = 1.0e-5, abstol = 1.0e-5, isoutofdomain = inside,
+                )
+                @test SciMLBase.isadaptive(integ)
+                local sol = SciMLBase.solve!(integ)
+                @test sol.retcode == SciMLBase.ReturnCode.Success
+                @test calls[] == length(sol.t) - 1
+            end
+            @test !SciMLBase.isadaptive(SciMLBase.init(prob, PETScDiffEq.TSImplicit("cn"); dt = 0.1))
+        end
+
         @testset "adaptive = true is refused for a method with no error estimate" begin
             for alg in (PETScDiffEq.TSRK("4"), PETScDiffEq.TSImplicit("cn"))
                 integ = SciMLBase.init(prob, alg; dt = 0.1)
