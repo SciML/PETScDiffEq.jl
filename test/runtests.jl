@@ -1759,6 +1759,19 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             integ = SciMLBase.init(prob, basic; dt = 0.1, adaptive = false)
             @test_throws "the options pick `-ts_adapt_type`" (integ.opts.adaptive = false)
         end
+
+        @testset "adaptive = true is refused for a method with no error estimate" begin
+            for alg in (PETScDiffEq.TSRK("4"), PETScDiffEq.TSImplicit("cn"))
+                integ = SciMLBase.init(prob, alg; dt = 0.1)
+                SciMLBase.step!(integ)
+                @test_throws "has no embedded error estimate" (integ.opts.adaptive = true)
+                @test !integ.opts.adaptive
+                integ.opts.adaptive = false
+                t = integ.t
+                SciMLBase.step!(integ)
+                @test integ.t - t ≈ 0.1
+            end
+        end
     end
 
     @testset "d_discontinuities and force_dtmin as OrdinaryDiffEq has them" begin
@@ -7115,6 +7128,29 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
                 sol, ref = run(PETScDiffEq.TSRK("4")), run(Tsit5())
                 @test sol.t ≈ ref.t && sol.u ≈ ref.u
                 @test sol(0.55)[1] ≈ 0.55
+            end
+        end
+
+        @testset "callbacks after a terminate! at the same time still run" begin
+            still = SciMLBase.ODEProblem((du, u, p, t) -> fill!(du, 0), [0.0], (0.0, 1.0))
+            at(t0) = (u, t, integ) -> t == t0
+            write = SciMLBase.DiscreteCallback(at(0.5), integ -> (integ.u[1] = 7.0))
+            success = SciMLBase.DiscreteCallback(
+                at(0.5), integ -> SciMLBase.terminate!(integ, SciMLBase.ReturnCode.Success),
+            )
+            event = SciMLBase.ContinuousCallback((u, t, integ) -> t - 0.4, SciMLBase.terminate!)
+            bump = SciMLBase.DiscreteCallback((u, t, integ) -> t > 0.3, integ -> (integ.u[1] += 1))
+            kw = (dt = 0.25, adaptive = false, tstops = [0.5])
+            for cbs in (
+                    (SciMLBase.DiscreteCallback(at(0.5), SciMLBase.terminate!), write),
+                    (SciMLBase.DiscreteCallback(at(0.5), SciMLBase.terminate!), write, success),
+                    (event, bump),
+                )
+                cb = SciMLBase.CallbackSet(cbs...)
+                sol = SciMLBase.solve(still, PETScDiffEq.TSRK("4"); kw..., callback = cb)
+                ref = SciMLBase.solve(still, Tsit5(); kw..., callback = cb)
+                @test sol.retcode == ref.retcode
+                @test sol.t == ref.t && sol.u == ref.u
             end
         end
 
