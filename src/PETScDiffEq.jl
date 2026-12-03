@@ -8230,7 +8230,17 @@ end
 function Base.setproperty!(integ::PETScIntegrator, name::Symbol, v)
     name === :p && return _locked(() -> _set_p_unlocked(integ, v))
     name === :u && _check_length(getfield(integ, :u), v)
+    name === :dtcache && return _locked(() -> _set_dtcache_unlocked(integ, v))
     return setfield!(integ, name, convert(fieldtype(typeof(integ), name), v))
+end
+
+# A fixed-step solve takes each step at `dtcache`, as OrdinaryDiffEq's does.
+function _set_dtcache_unlocked(integ::PETScIntegrator, v)
+    v = convert(fieldtype(typeof(integ), :dtcache), v)
+    h = integ.h
+    v == getfield(integ, :dtcache) || !h.fixed || integ.finished ||
+        isnan(v) || iszero(v) || LibPETSc.TSSetTimeStep(h.petsclib, h.ts, integ.tdir * v)
+    return setfield!(integ, :dtcache, v)
 end
 
 Base.getproperty(integ::PETScIntegrator, name::Symbol) =

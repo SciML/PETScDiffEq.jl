@@ -5195,6 +5195,16 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
                 (SciMLBase.ReturnCode.Success, SciMLBase.ReturnCode.Terminated)
         end
 
+        @testset "StepsizeLimiter limits a fixed step through dtcache" begin
+            line = SciMLBase.ODEProblem((du, u, p, t) -> (du .= 1.0; nothing), [0.0], (0.0, 1.0))
+            limit = DiffEqCallbacks.StepsizeLimiter((u, p, t) -> t < 0.3 ? 0.1 : 1.0)
+            sol = SciMLBase.solve(
+                line, PETScDiffEq.TSRK("4"); dt = 0.25, adaptive = false, callback = limit,
+                tstops = [0.62],
+            )
+            @test sol.t ≈ [0.0, 0.09, 0.18, 0.27, 0.36, 0.61, 0.62, 0.87, 1.0]
+        end
+
         @testset "the pieces those callbacks reach for" begin
             integ = SciMLBase.init(prob, PETScDiffEq.TSRK("5dp"); dt = 0.1)
             SciMLBase.step!(integ)
