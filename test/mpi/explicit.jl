@@ -465,7 +465,7 @@ crossing_last_row(idx, level) =
                     k == 30 && set_u!(integ, first_block(idx) .* integ.u)
                     k == 40 && (integ.u .*= first_block(idx))
                     k == 50 && savevalues!(integ, true)
-                    k == 60 && change_t_via_interpolation!(integ, (integ.tprev + integ.t) / 2)
+                    k == 60 && change_t_via_interpolation!(integ, (integ.tprev + integ.t) / 2, Val{true})
                 end
                 first_sol = integ.sol
                 reinit!(integ, 2 .* heat0(idx))

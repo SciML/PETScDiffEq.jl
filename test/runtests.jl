@@ -376,7 +376,7 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             integ = SciMLBase.init(problem(span), fourth; dt = 0.025, adaptive = false)
             SciMLBase.step!(integ)
             SciMLBase.step!(integ)
-            SciMLBase.change_t_via_interpolation!(integ, 0.04)
+            SciMLBase.change_t_via_interpolation!(integ, 0.04, Val{true})
             @test err(SciMLBase.solve!(integ)) < 1.0e-7
 
             SciMLBase.reinit!(integ, [exact(1.0)]; t0 = 1.0, tf = 2.0)
@@ -2862,7 +2862,7 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
         @test_throws why SciMLBase.step!(integ)
         SciMLBase.reinit!(integ, [3.0])
         SciMLBase.step!(integ)
-        SciMLBase.change_t_via_interpolation!(integ, integ.t - 0.005)
+        SciMLBase.change_t_via_interpolation!(integ, integ.t - 0.005, Val{true})
         @test_throws why SciMLBase.step!(integ)
         SciMLBase.reinit!(integ, [3.0])
         @test SciMLBase.solve!(integ).u[end][1] ≈ 3exp(-1) rtol = 1.0e-6
@@ -10088,7 +10088,7 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             SciMLBase.terminate!(integ)
 
             integ = halfway(prob)
-            SciMLBase.change_t_via_interpolation!(integ, 0.45)
+            SciMLBase.change_t_via_interpolation!(integ, 0.45, Val{true})
             @test integ(0.42) == expected(integ, 0.42, (u, t) -> -u)
             SciMLBase.terminate!(integ)
 
@@ -11585,7 +11585,7 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             @test integ.sol.stats.nf > 0
             saved, exactly = SciMLBase.savevalues!(integ)
             @test (saved, exactly) == (false, false)
-            SciMLBase.change_t_via_interpolation!(integ, (integ.tprev + integ.t) / 2)
+            SciMLBase.change_t_via_interpolation!(integ, (integ.tprev + integ.t) / 2, Val{true})
             @test integ.dt == integ.t - integ.tprev
             @test integ(integ.t - integ.dt) == integ.uprev
 
@@ -12395,10 +12395,21 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
                 integ = SciMLBase.init(prob, PETScDiffEq.TSRK("5dp"); dt = 0.1, adaptive = false)
                 SciMLBase.step!(integ)
                 SciMLBase.step!(integ)
+                @test_throws "cannot change t to 0.15, the solution already holds a point at 0.2" SciMLBase.change_t_via_interpolation!(
+                    integ, 0.15, Val{false}, nothing,
+                )
+                @test integ.t == 0.2
+                SciMLBase.terminate!(integ)
+
+                integ = SciMLBase.init(
+                    prob, PETScDiffEq.TSRK("5dp"); dt = 0.1, adaptive = false, save_everystep = false,
+                )
+                SciMLBase.step!(integ)
+                SciMLBase.step!(integ)
                 SciMLBase.change_t_via_interpolation!(integ, 0.15, Val{false}, nothing)
                 @test integ.t == 0.15
                 @test abs(integ.u[1] - exp(-0.15)) < 1.0e-8
-                SciMLBase.terminate!(integ)
+                @test SciMLBase.solve!(integ).t == [0.0, 1.0]
 
                 integ = SciMLBase.init(prob, PETScDiffEq.TSRK("5dp"); dt = 0.1, adaptive = false)
                 SciMLBase.step!(integ)
