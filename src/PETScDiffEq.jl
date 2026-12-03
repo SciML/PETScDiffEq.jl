@@ -7116,6 +7116,16 @@ function _setup_problem(
                 _set_ksp_type!(petsclib, ts, "gmres")
             end
             adapts = _adapts(running)
+            # PETSc's adaptors throw after the first step when the method has no estimate;
+            # theta's types estimate on their own (#491).
+            adapts === false && !fixed &&
+                first(split(running)) in ("rk", "rosw", "arkimex", "irk") && throw(
+                ArgumentError(
+                    "`$running` has no embedded error estimate in PETSc, so " *
+                        "`-ts_adapt_type $adapt_type` cannot choose its steps; use " *
+                        "`-ts_adapt_type none` with `dt`, or a method that has one",
+                ),
+            )
             # glle reports `none` but steps with its own controller unless an option sets
             # `-ts_adapt_type`, of which it takes only `none`.
             adapting = !fixed || running == "glle" &&
