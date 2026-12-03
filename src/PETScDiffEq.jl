@@ -912,6 +912,7 @@ mutable struct TSContext{R, S, A, F, F2, JAC, JBUF, P, L, V}
     trial::Int
     adapts::Union{Nothing, Bool}
     kept::Int
+    loose::Int
 end
 
 _distributed(alg::AnyPETScTS) = alg.comm != MPI.COMM_SELF
@@ -6724,7 +6725,7 @@ function _setup_problem(
         force_dtmin && dtmin !== nothing && dtmin != 0,
         nothing, 0, 0, bound,
         false, false, step_limit, false, nothing, nothing, 0, 0, false, shape, nothing,
-        nothing, mass_slope, tf, -1, -1, _adapts(_warn_name(alg)), 0,
+        nothing, mass_slope, tf, -1, -1, _adapts(_warn_name(alg)), 0, 0,
     )::TSContext
     h = Base.inferencebarrier(TSHandles)(
         ctx, petsclib, LibPETSc.TS(petsclib), uvec, nothing, nothing, ad_calls, nothing,
@@ -7240,11 +7241,13 @@ function _assemble(
     # A zero span's point at tf is its start, which save_start keeps.
     # A callback's own saves at tf stay, as only the step's end point is dropped.
     # A saveat time a few ulps from t0 or tf is saved at that time, so it is not the step's.
-    if !h.save_end && t0 != tf && !isempty(ctx.ts) && abs(ctx.ts[end] - tf) <= tol &&
-            length(ctx.ts) != ctx.kept && !insorted(ctx.ts[end], ctx.saveat)
-        pop!(ctx.ts)
-        pop!(ctx.us)
-        ctx.dense && pop!(ctx.dus)
+    drop = 0 < ctx.loose <= length(ctx.ts) && abs(ctx.ts[ctx.loose] - tf) <= tol ?
+        ctx.loose : length(ctx.ts) != ctx.kept ? length(ctx.ts) : 0
+    if !h.save_end && t0 != tf && drop > 0 && abs(ctx.ts[drop] - tf) <= tol &&
+            !insorted(ctx.ts[drop], ctx.saveat)
+        deleteat!(ctx.ts, drop)
+        deleteat!(ctx.us, drop)
+        ctx.dense && deleteat!(ctx.dus, drop)
     end
     if !h.save_start && length(ctx.ts) > 1 &&
             abs(ctx.ts[1] - t0) <= _near(t0, ctx.tbound) && !insorted(ctx.ts[1], ctx.saveat)
@@ -9005,7 +9008,10 @@ function _apply_callbacks!(integ::PETScIntegrator, saved::Bool)
         integ.finished && return nothing
         ctx.ncondition += 1
         _checked_anywhere(() -> cb.condition(integ.u, integ.t, integ), ctx.comm) || continue
+        # The step's own point stands for the save before the affect!, or is the step's alone.
+        saved && !cb.save_positions[1] && (ctx.loose = length(ctx.ts))
         cb.save_positions[1] && !saved && _save_here!(integ)
+        cb.save_positions[1] && (ctx.kept = length(ctx.ts))
         saved = false
         integ.derivative_discontinuity = true
         _pin_step!(integ)
@@ -9027,6 +9033,7 @@ function _apply_callbacks!(integ::PETScIntegrator, saved::Bool)
         if cb.save_positions[2]
             _save_here!(integ)
             _save_discretes!(integ, cb)
+            ctx.kept = length(ctx.ts)
         end
     end
     return nothing
@@ -9556,6 +9563,7 @@ function _reinit_unlocked(
     end
     reused || _destroy!(old)
     h.ctx.kept = 0
+    h.ctx.loose = 0
     if _overrides(get(setup_kwargs, :initializealg, DiffEqBase.DefaultInit()), prob.f)
         setfield!(integ, :p, convert(fieldtype(typeof(integ), :p), h.ctx.p))
         integ.prob = _with_p(integ.prob, integ.p)
