@@ -8349,6 +8349,8 @@ function _set_proposed_dt_unlocked(integ::PETScIntegrator, dt)
     h.fixed || (dt = max(dt, eps(integ.t)))
     _hand_step!(h, dt, getfield(opts, :dtmin), getfield(opts, :force_dtmin))
     _cap_step!(h.petsclib, h.ts, h.fixed)
+    # As in OrdinaryDiffEq, a fixed-step solve goes on at this step after a stop too.
+    setfield!(integ, :dtcache, integ.tdir * dt)
     return nothing
 end
 
