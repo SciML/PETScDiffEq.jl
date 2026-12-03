@@ -7858,6 +7858,19 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             @test 0.4 in sol.t
             @test !(0.25 in sol.t)
         end
+
+        @testset "a tstop a few ulps past another is landed on too, as in OrdinaryDiffEq" begin
+            local a, b = 0.5, 0.5 + 16eps(0.5)
+            local still = SciMLBase.ODEProblem((du, u, p, t) -> (du .= 0; nothing), [0.0], (0.0, 1.0))
+            local set = SciMLBase.DiscreteCallback((u, t, i) -> t == b, i -> (i.u[1] = 1.0))
+            for alg in (PETScDiffEq.TSRK(), PETScDiffEq.TSImplicit("bdf")), adaptive in (false, true)
+                local sol = SciMLBase.solve(
+                    still, alg; dt = 0.25, adaptive, tstops = [a, b], callback = set,
+                )
+                @test sol.u[end] == [1.0]
+                @test a in sol.t && b in sol.t
+            end
+        end
     end
 
     @testset "SplitODEProblem uses the analytic Jacobian of f1" begin

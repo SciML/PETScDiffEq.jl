@@ -2243,6 +2243,20 @@ _near(t::Float32, bound) = 4 * eps(min(abs(t), floatmax(t)))
 _min_step(t::Float64) = zero(t)
 _min_step(t::Float32) = 4 * eps(abs(t))
 
+# The stops the step reached or passed go. A step that ends just short of a stop counts as
+# landing on it, but a stop just past one the step landed on stays, as in OrdinaryDiffEq.
+function _pop_reached_tstops!(integ, ctx, landed = true)
+    t, stops = integ.tdir * integ.t, integ.tstops
+    reached = false
+    while !isempty(stops) && stops[1] <= t
+        popfirst!(stops)
+        reached = true
+    end
+    landed && !reached && !isempty(stops) && stops[1] <= t + _near(integ.t, ctx.tbound) &&
+        popfirst!(stops)
+    return nothing
+end
+
 # Exact equality: accepted steps near a singularity can be closer than any tolerance.
 _last_recorded(ctx, t) = !isempty(ctx.ts) && ctx.ts[end] == t
 
@@ -10143,10 +10157,7 @@ function _step_unlocked(integ::PETScIntegrator, outer = nothing)
     ctx.fstart = reuse ? ctx.fend : nothing
     ctx.pdirty = false
     tol = _near(h.tf, ctx.tbound)
-    while !isempty(integ.tstops) &&
-            integ.tstops[1] <= integ.tdir * integ.t + _near(integ.t, ctx.tbound)
-        popfirst!(integ.tstops)
-    end
+    _pop_reached_tstops!(integ, ctx, false)
     # PETSc keeps the step shortened onto its max time, so `dtcache` holds the uncut one.
     stop = !isempty(integ.tstops) && integ.tstops[1] < h.tf - tol ? integ.tstops[1] : nothing
     target = stop === nothing ? h.tf : stop
@@ -10223,10 +10234,7 @@ function _step_unlocked(integ::PETScIntegrator, outer = nothing)
     saved = fired === false && _save_step!(integ, integ.t, true)
     # Discrete callbacks run with the stop they landed on still at the head of the queue.
     _apply_callbacks!(integ, saved, fired isa Bool ? nothing : fired)
-    while !isempty(integ.tstops) &&
-            integ.tstops[1] <= integ.tdir * integ.t + _near(integ.t, ctx.tbound)
-        popfirst!(integ.tstops)
-    end
+    _pop_reached_tstops!(integ, ctx)
     integ.finished && return nothing
     if integ.tdir * integ.t < h.tf - tol
         hnext = LibPETSc.TSGetTimeStep(pl, h.ts)
