@@ -627,7 +627,7 @@ crossing_last_row(idx, level) =
         )
         @test refused(
             () -> solve(prob, TSRK("5dp", ["-ts_type", "beuler"]; comm); dt = 0.1),
-            "`beuler` cannot run",
+            "`beuler` is an implicit PETSc type",
         )
         bad = fill(1.0e-8, n + (rank == thrower))
         e = caught(() -> solve(prob, TSRK("5dp"; comm); abstol = bad))

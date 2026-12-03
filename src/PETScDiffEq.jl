@@ -7060,10 +7060,12 @@ function _setup_problem(
                         "right-hand side alone; use `TSGeneric(\"eimex\")` or `TSImplicit(\"eimex\")`",
                 ),
             )
-            !_uses_ifunction(alg) && chosen == "irk" && throw(
+            !_uses_ifunction(alg) && chosen != _ts_type(alg) && !(chosen in _EXPLICIT_ONLY) &&
+                throw(
                 ArgumentError(
-                    "`irk` is an implicit PETSc type, so it needs `TSIRK` or " *
-                        "`TSGeneric(\"irk\")` rather than an option on an explicit algorithm",
+                    "`$chosen` is an implicit PETSc type, so it needs an implicit algorithm " *
+                        "such as `TSGeneric(\"$chosen\")` rather than an option on an " *
+                        "explicit algorithm",
                 ),
             )
             distributable = alg isa Union{TSBasicSymplectic, TSAlpha2} ? (_ts_type(alg),) :

@@ -2888,12 +2888,16 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
                 prob, alg; dt = 0.1, adaptive = false,
             )
         end
-        for alg in (
-                PETScDiffEq.TSRK("4", ["-ts_type", "irk"]),
-                PETScDiffEq.TSGeneric("euler", ["-ts_type=irk"]; explicit = true),
-            )
-            @test_throws "`irk` is an implicit PETSc type" solve_at(alg)
+        for t in ("irk", "beuler", "bdf", "theta", "arkimex", "rosw", "alpha"), alg in (
+                    PETScDiffEq.TSRK("4", ["-ts_type", t]),
+                    PETScDiffEq.TSGeneric("euler", ["-ts_type=$t"]; explicit = true),
+                )
+            @test_throws "`$t` is an implicit PETSc type" solve_at(alg)
         end
+        pair = SciMLBase.ODEProblem(decay!, [1.0, 1.0], (0.0, 1.0))
+        @test_throws "`beuler` is an implicit PETSc type" SciMLBase.solve(
+            pair, PETScDiffEq.TSMPRK([1], "p2", ["-ts_type", "beuler"]); dt = 0.1,
+        )
         sol = solve_at(PETScDiffEq.TSRK("4", ["-ts_type", "glee"]))
         @test sol.retcode == SciMLBase.ReturnCode.Success
         @test abs(sol.u[end][1] - exp(-1)) < 1.0e-3
