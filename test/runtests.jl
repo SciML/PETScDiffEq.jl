@@ -5335,6 +5335,19 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
                 )
             end
         end
+
+        @testset "a step proposed in a fixed-step solve holds past a tstop, as in OrdinaryDiffEq" begin
+            local ramp = SciMLBase.ODEProblem((du, u, p, t) -> (du .= 1; nothing), [0.0], (0.0, 1.0))
+            local shorten = SciMLBase.DiscreteCallback(
+                (u, t, i) -> t == 0.25, i -> SciMLBase.set_proposed_dt!(i, 1 / 32),
+            )
+            local run(alg) = SciMLBase.solve(
+                ramp, alg; dt = 1 / 8, adaptive = false, tstops = [0.25, 0.5], callback = shorten,
+            )
+            for alg in (PETScDiffEq.TSRK(), PETScDiffEq.TSRK("4"))
+                @test run(alg).t == run(Tsit5()).t
+            end
+        end
     end
 
     # Parameters `[d, e, k]`: `d` is timeseries partition 1 and `e` is partition 2.
