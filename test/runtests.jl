@@ -1905,6 +1905,12 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             prob, PETScDiffEq.TSRK("5dp"); dt = 0.01, adaptive = false,
         )
         @test explicit.stats.nnonliniter == 0
+        # A Rosenbrock-W method runs no Newton iteration, as OrdinaryDiffEq's Rosenbrock ones.
+        for alg in (PETScDiffEq.TSRosW("ra34pw2"), PETScDiffEq.TSGeneric("rosw"))
+            rosw = SciMLBase.solve(prob, alg; dt = 0.25, adaptive = false, dense = false)
+            @test rosw.stats.nnonliniter == 0
+            @test rosw.stats.nsolve > 0
+        end
     end
 
     @testset "maxiters that no PetscInt can hold" begin

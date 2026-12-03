@@ -7285,7 +7285,9 @@ function _read_stats(h::TSHandles)
         reason = LibPETSc.TSGetConvergedReason(pl, ts),
         nsteps = nsteps,
         nreject = nreject,
-        nnonliniter = Int(LibPETSc.TSGetSNESIterations(pl, ts)) + ctx.nits,
+        # A Rosenbrock method runs no Newton iteration; PETSc counts each stage's linear solve.
+        nnonliniter = startswith(ctx.alg_name, "rosw") ? 0 :
+            Int(LibPETSc.TSGetSNESIterations(pl, ts)) + ctx.nits,
         nnonlinfail = nfail,
         iter = nsteps + nreject + nfail,
     )
