@@ -13207,6 +13207,29 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             ]
             @test isapprox(log2(errs[1] / errs[2]), SciMLBase.alg_order(alg); atol = 0.2)
         end
+        # TSGeneric's order is the one the running TS has, defaults and options included.
+        for (t, o, explicit) in (
+                ("rk", String[], true), ("rk", ["-ts_rk_type", "5dp"], true),
+                ("rosw", String[], false), ("rosw", ["-ts_rosw_type=rodaspr"], false),
+                ("arkimex", String[], false), ("irk", ["-ts_irk_nstages", "2"], false),
+                ("theta", String[], false), ("theta", ["-ts_theta_theta", "1"], false),
+                ("bdf", String[], false), ("bdf", ["-ts_bdf_order", "4"], false),
+                ("beuler", String[], false), ("cn", String[], false),
+            )
+            alg = PETScDiffEq.TSGeneric(t, o; explicit)
+            integ = SciMLBase.init(prob, alg; dt = 0.01)
+            h = integ.h
+            @test SciMLBase.alg_order(alg) ==
+                PETScDiffEq._running_order(h.petsclib, h.ts, h.ctx.alg_name)
+            SciMLBase.solve!(integ)
+        end
+        @test_throws ArgumentError SciMLBase.alg_order(PETScDiffEq.TSGeneric("euler"; explicit = true))
+        integral = DiffEqCallbacks.IntegratingCallback(
+            (out, u, t, integ) -> (out .= u), DiffEqCallbacks.IntegrandValues(Float64, Vector{Float64}),
+            zeros(1),
+        )
+        sol = SciMLBase.solve(prob, PETScDiffEq.TSGeneric("bdf"); callback = integral)
+        @test sol.retcode == SciMLBase.ReturnCode.Success
     end
 
     @testset "alg_order of TSARKIMEX's DIRK tableaux" begin

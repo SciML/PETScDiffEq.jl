@@ -815,6 +815,20 @@ SciMLBase.alg_order(::TSAlpha2) = 2
 SciMLBase.alg_order(alg::TSImplicit) = _implicit_order(alg.subtype, alg.theta, alg.order)
 SciMLBase.alg_order(alg::TSDAE) = _implicit_order(alg.subtype, nothing, alg.order)
 
+# The subtype comes from the options, with PETSc's default when they do not set it.
+function SciMLBase.alg_order(alg::TSGeneric)
+    t = alg.ts_type
+    value(name, default) = something(_option_value(alg.petsc_options, name), default)
+    t == "rk" && return _order(_RK_ORDER, "TSRK", value("ts_rk_type", "3bs"))
+    t == "rosw" && return _order(_ROSW_ORDER, "TSRosW", value("ts_rosw_type", "ra34pw2"))
+    t == "arkimex" && return _arkimex_order(value("ts_arkimex_type", "3"))
+    t == "irk" && return 2 * parse(Int, value("ts_irk_nstages", "3"))
+    t == "bdf" && return parse(Int, value("ts_bdf_order", "2"))
+    t == "theta" && return parse(Float64, value("ts_theta_theta", "0.5")) == 0.5 ? 2 : 1
+    t in ("beuler", "cn") && return _implicit_order(t, nothing, nothing)
+    throw(ArgumentError("no order is known for PETSc's `$t`"))
+end
+
 SciMLBase.allowscomplex(::AnyPETScTS) = true
 SciMLBase.allows_late_binding_tstops(::AnyPETScTS) = true
 
@@ -3449,6 +3463,13 @@ function _option_flag(opts, name)
         value = lowercase(setting) in ("", "1", "true", "yes", "on")
     end
     return value
+end
+
+function _option_value(opts, name)
+    i = findlast(o -> _names_option(o, name), opts)
+    i === nothing && return nothing
+    occursin("=", opts[i]) && return last(split(opts[i], "="; limit = 2))
+    return i < length(opts) && !startswith(opts[i + 1], "-") ? opts[i + 1] : nothing
 end
 
 # PETSc names are case-insensitive and the last setting wins; parse_options keys by spelling.
