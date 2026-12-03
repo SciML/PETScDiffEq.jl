@@ -2260,6 +2260,19 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
     end
 
     @testset "reinit!" begin
+        @testset "the new start is written into the arrays the integrator holds" begin
+            for u0 in ([1.0, 2.0], [1.0 2.0; 3.0 4.0])
+                prob = SciMLBase.ODEProblem(decay!, u0, (0.0, 1.0))
+                integ = SciMLBase.init(prob, PETScDiffEq.TSRK())
+                held = (integ.u, integ.uprev, SciMLBase.get_tmp_cache(integ)...)
+                sol = SciMLBase.solve!(integ)
+                last = copy(sol.u[end])
+                SciMLBase.reinit!(integ, fill(5.0, size(u0)))
+                @test all(map(===, held, (integ.u, integ.uprev, SciMLBase.get_tmp_cache(integ)...)))
+                @test integ.u == fill(5.0, size(u0)) && sol.u[end] == last
+                @test SciMLBase.solve!(integ).u[end] ≈ 5 * exp(-1) * ones(size(u0)) rtol = 1.0e-3
+            end
+        end
         @testset "a reused TS keeps f inside the new span" begin
             seen = Float64[]
             forced!(du, u, p, t) = (push!(seen, t); du .= sin(t) .- u; nothing)
