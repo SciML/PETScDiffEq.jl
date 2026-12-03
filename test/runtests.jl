@@ -11179,6 +11179,21 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             end
         end
 
+        @testset "a -ts_view viewer that cannot open is refused before the solve" begin
+            local calls = Ref(0)
+            local counted = SciMLBase.ODEProblem(
+                (du, u, p, t) -> (calls[] += 1; du .= -u; nothing), [1.0], (0.0, 1.0),
+            )
+            local bad = PETScDiffEq.TSRK("5dp", ["-ts_view", "ascii:/nonexistent/ts.txt"])
+            @test_throws "PETSc refused the options" SciMLBase.solve(counted, bad)
+            @test calls[] == 0
+            @test_throws ArgumentError SciMLBase.init(counted, bad)
+            local file = tempname()
+            local viewed = PETScDiffEq.TSRK("5dp", ["-ts_view", "ascii:$file"])
+            @test SciMLBase.solve(counted, viewed).retcode == SciMLBase.ReturnCode.Success
+            @test occursin("TS Object", read(file, String))
+        end
+
         @testset "a solver the dense Jacobian cannot take is named with its matrix type" begin
             n = 8
             A = spdiagm(-1 => ones(n - 1), 0 => fill(-2.0, n), 1 => ones(n - 1))
