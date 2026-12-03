@@ -6960,7 +6960,9 @@ function _setup_problem(
             # ILU(0) preconditions better in the reverse Cuthill-McKee order on wider patterns.
             width === nothing || banded_lu ||
                 append!(effective_options, ["-pc_factor_mat_ordering_type", "rcm"])
-            adaptive || append!(effective_options, ["-ts_adapt_type", "none"])
+            # glle's own controller divides by the state's length, so an empty one crashes it.
+            empty_glle = n == 0 && comm === nothing && _ts_type(alg) == "glle"
+            adaptive && !empty_glle || append!(effective_options, ["-ts_adapt_type", "none"])
             forced = force_dtmin && dtmin !== nothing && dtmin != 0
             forced &&
                 append!(effective_options, ["-ts_adapt_dt_min", _option(abs(R(dtmin)))])

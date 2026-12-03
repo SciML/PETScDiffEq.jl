@@ -2807,6 +2807,15 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
         single = SciMLBase.ODEProblem(decay!, Float32[1], (0.0f0, 1.0f0))
         PETScDiffEq._SINGLE_BUILDS &&
             @test_throws why SciMLBase.solve(single, glle; dt = 0.1f0, adaptive = false)
+        # glle's own controller divides by the state's length, so an empty state steps at dt.
+        empty = SciMLBase.ODEProblem((du, u, p, t) -> nothing, Float64[], (0.0, 1.0))
+        @test SciMLBase.solve(empty, glle; dt = 0.1).retcode == SciMLBase.ReturnCode.Success
+        empty_dae = SciMLBase.DAEProblem(
+            (r, du, u, p, t) -> nothing, Float64[], Float64[], (0.0, 1.0);
+            differential_vars = Bool[],
+        )
+        @test SciMLBase.solve(empty_dae, PETScDiffEq.TSDAE("glle"); dt = 0.1).retcode ==
+            SciMLBase.ReturnCode.Success
     end
 
     @testset "glee refuses to go on from a state it did not step to" begin
