@@ -7136,7 +7136,9 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             )
             none = SciMLBase.solve(prob, PETScDiffEq.TSRK("5dp"); dt = 0.1, callback = cb)
             @test quiet == hits
-            @test !(hits[1] in none.t)
+            # As in OrdinaryDiffEq, a solve that saves every step keeps the state before it.
+            j = findfirst(==(hits[1]), none.t)
+            @test count(==(hits[1]), none.t) == 1 && abs(none.u[j][1] - 0.5) < 1.0e-8
         end
 
         @testset "a saveat on the root is not saved twice" begin
@@ -7235,6 +7237,19 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
                 off = (save_on = false, tstops = [0.5])
                 @test ended(disc((true, true), 0.5); off..., saveat = 0.25).t == [0.0]
                 @test ended(disc((true, true), 0.5); off..., saveat = 0.5).t == [0.0, 0.5]
+            end
+        end
+
+        @testset "a saving solve keeps the state before every event's affect!" begin
+            ramp = SciMLBase.ODEProblem((du, u, p, t) -> (du .= 1.0; nothing), [0.0], (0.0, 1.0))
+            for sp in ((false, true), (false, false)), kw in ((;), (; dense = false))
+                cb = SciMLBase.ContinuousCallback(
+                    (u, t, integ) -> t - 0.6, integ -> (integ.u[1] += 10.0); save_positions = sp,
+                )
+                run(alg) = SciMLBase.solve(ramp, alg; dt = 0.25, adaptive = false, callback = cb, kw...)
+                sol, ref = run(PETScDiffEq.TSRK("4")), run(Tsit5())
+                @test sol.t ≈ ref.t && sol.u ≈ ref.u
+                @test sol(0.55)[1] ≈ 0.55
             end
         end
 
