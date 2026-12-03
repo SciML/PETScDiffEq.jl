@@ -42,7 +42,7 @@ matrix.
 
 `petsc_options` are command-line style tokens passed to PETSc for this solve,
 for example `["-ts_adapt_type", "none"]`. They are parsed after the options
-this package sets, so they win.
+this package sets, so they win, except for the few the solvers page lists as refused.
 
 A `comm` other than `MPI.COMM_SELF` runs the solve distributed over it, with `u0`
 holding this rank's rows; see the MPI section of the documentation. A `dm`, a DMDA, DMStag
@@ -609,7 +609,8 @@ package's own convergence tests. `"alpha"` refuses `-snes_type ksponly`, as
 PETSc setup call this package does not make, and without it they crash or integrate to
 zero rather than saying anything. `"alpha2"` and `"basicsymplectic"` are refused too, since
 they need a second-order or partitioned problem; use [`TSAlpha2`](@ref) or
-[`TSBasicSymplectic`](@ref). PETSc runs `"glle"` only as a whole solve, with no single step
+[`TSBasicSymplectic`](@ref). So is `"pseudo"`, which runs past the final time toward a steady
+state. PETSc runs `"glle"` only as a whole solve, with no single step
 and no stop between steps. So `init` refuses it, and so does a solve with a callback, `tstops`,
 `d_discontinuities`, `isoutofdomain`, `unstable_check`, an adaptive `dtmin` or a Float32
 clock.
@@ -8092,7 +8093,7 @@ initializes a DAE again. Assigning `u` or `t` takes effect at the next step, as 
 These are in the types PETSc steps in. The clock, and so `t`, `dt` and the saved times, is
 `Float32` for a `Float32` or `ComplexF32` state with a `Float32` span and `Float64`
 otherwise, whatever the span's type. The state is the problem's own, except that a
-whole-number one is stepped in `Float64` and a single-precision one with a `Float64` span in
+whole-number one is stepped in `Float64` by an adaptive method and a single-precision one with a `Float64` span in
 double precision, while the solution it saves stays in single. For a `DynamicalODEProblem` or
 `SecondOrderODEProblem` the state is an `ArrayPartition` of the velocity and the position, as
 in OrdinaryDiffEq. An array-shaped `u0` gives `u`, `uprev` and every state read from the
