@@ -11295,6 +11295,25 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             end
         end
 
+        @testset "an adapter on a method with no error estimate is refused" begin
+            for (alg, kind) in (
+                    (PETScDiffEq.TSRK("4", ["-ts_adapt_type", "basic"]), "basic"),
+                    (PETScDiffEq.TSRosW("theta2", ["-ts_adapt_type", "dsp"]), "dsp"),
+                    (PETScDiffEq.TSARKIMEX("ars443", ["-ts_adapt_type", "basic"]), "basic"),
+                    (PETScDiffEq.TSIRK(2, ["-ts_adapt_type", "basic"]), "basic"),
+                )
+                @test_throws "no embedded error estimate in PETSc, so `-ts_adapt_type $kind`" SciMLBase.solve(
+                    prob, alg; dt = 0.1,
+                )
+            end
+            for alg in (
+                    PETScDiffEq.TSRK("4", ["-ts_adapt_type", "none"]),
+                    PETScDiffEq.TSImplicit("cn", ["-ts_adapt_type", "basic"]),
+                )
+                @test SciMLBase.solve(prob, alg; dt = 0.1).retcode == SciMLBase.ReturnCode.Success
+            end
+        end
+
         @testset "a KSP option keeps PETSc's own solver for a small dense Jacobian" begin
             knoll = ["-ksp_knoll", "true"]
             rosw(o) = SciMLBase.solve(prob, PETScDiffEq.TSRosW("ra34pw2", o))
