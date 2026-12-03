@@ -1759,6 +1759,19 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             integ = SciMLBase.init(prob, basic; dt = 0.1, adaptive = false)
             @test_throws "the options pick `-ts_adapt_type`" (integ.opts.adaptive = false)
         end
+
+        @testset "adaptive = true is refused for a method with no error estimate" begin
+            for alg in (PETScDiffEq.TSRK("4"), PETScDiffEq.TSImplicit("cn"))
+                integ = SciMLBase.init(prob, alg; dt = 0.1)
+                SciMLBase.step!(integ)
+                @test_throws "has no embedded error estimate" (integ.opts.adaptive = true)
+                @test !integ.opts.adaptive
+                integ.opts.adaptive = false
+                t = integ.t
+                SciMLBase.step!(integ)
+                @test integ.t - t ≈ 0.1
+            end
+        end
     end
 
     @testset "d_discontinuities and force_dtmin as OrdinaryDiffEq has them" begin
