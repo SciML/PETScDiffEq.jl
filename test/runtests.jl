@@ -9709,6 +9709,16 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             @test SciMLBase.savevalues!(integ, true) == (false, false)
             integ.opts.save_on = true
             @test SciMLBase.solve!(integ).t == [0.05, 0.15, 0.65]
+            # save_on leaves save_everystep and the defaults it sets as given, as in OrdinaryDiffEq.
+            integ = SciMLBase.init(prob, alg; dt = 0.25, adaptive = false, save_on = false)
+            @test integ.opts.save_everystep
+            SciMLBase.step!(integ)
+            integ.opts.save_on = true
+            @test SciMLBase.solve!(integ).t ≈ [0.0, 0.5, 0.75, 1.0]
+            @test SciMLBase.solve(
+                prob, alg; dt = 0.25, adaptive = false, save_on = false, save_everystep = true,
+                saveat = [0.5],
+            ).t == [0.0, 1.0]
         end
 
         @testset "save_start and save_end" begin

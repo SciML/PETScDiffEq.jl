@@ -6387,7 +6387,7 @@ function _first_dt(
     return estimate
 end
 
-function _save_plan(R, t0, tf, tdir, saveat, save_everystep, save_start, save_end, save_on)
+function _save_plan(R, t0, tf, tdir, saveat, save_everystep, save_start, save_end)
     saveat_times = saveat isa Number ?
         collect(R, t0:abs(R(saveat)):tf) :
         sort!(tdir .* Vector{R}(collect(saveat)))
@@ -6397,7 +6397,7 @@ function _save_plan(R, t0, tf, tdir, saveat, save_everystep, save_start, save_en
     at_start(t) = abs(t - t0) <= _near(t0, bound)
     at_end(t) = abs(t - tf) <= _near(tf, bound)
     no_saveat = !(saveat isa Number) && isempty(saveat)
-    save_everystep = save_on && something(save_everystep, no_saveat)
+    save_everystep = something(save_everystep, no_saveat)
     save_start = something(
         save_start, save_everystep || no_saveat || saveat isa Number ||
             any(at_start, saveat_times),
@@ -6408,7 +6408,6 @@ function _save_plan(R, t0, tf, tdir, saveat, save_everystep, save_start, save_en
     save_end = something(
         save_end, save_everystep || no_saveat || saveat isa Number || any(at_end, saveat_times),
     )
-    save_on || empty!(saveat_times)
     save_start || filter!(!at_start, saveat_times)
     # OrdinaryDiffEq saves t0 once however often saveat lists it.
     nstart = count(at_start, saveat_times)
@@ -6677,7 +6676,7 @@ function _setup_problem(
     else
         zeros(S, n, n)
     end
-    save_args = (saveat, save_everystep, save_start, save_end, save_on)
+    save_args = (saveat, save_everystep, save_start, save_end)
     saveat_times, save_everystep, save_start, save_end, end_saveat, bound =
         _save_plan(R, t0, tf, tdir, save_args...)
     no_saveat = !(saveat isa Number) && isempty(saveat)
@@ -7770,6 +7769,11 @@ function _solve_unlocked(
             "adaptive `dtmin`",
     )
     ctx, pl = h.ctx, h.petsclib
+    # An integrator reads save_on at each save, as OrdinaryDiffEq does; here it holds throughout.
+    if get(kwargs, :save_on, true) !== true
+        ctx.save_everystep = false
+        empty!(ctx.saveat)
+    end
     tend, uend, st, retried = h.t0, copy(h.u0), nothing, false
     try
         prob = _with_p(prob, h.ctx.p)
@@ -8640,7 +8644,8 @@ function _rewind_saves!(integ::PETScIntegrator)
     while ctx.saveat_idx > 1 && ctx.saveat[ctx.saveat_idx - 1] > s
         ctx.saveat_idx -= 1
     end
-    ctx.save_everystep && !_last_recorded(ctx, s) && _record_end!(ctx, s, integ.u)
+    integ.opts.save_on && ctx.save_everystep && !_last_recorded(ctx, s) &&
+        _record_end!(ctx, s, integ.u)
     return nothing
 end
 
@@ -9040,7 +9045,8 @@ function _apply_continuous_callbacks!(integ::PETScIntegrator, dt)
     best_cb.rootfind === SciMLBase.NoRootFind ? fill!(residual, 0.0) :
         _fill_conditions!(residual, integ, best_cb, integ.t)
     best_cb.save_positions[1] && !saved && _save_here!(integ)
-    pre = ctx.save_everystep && !saved && !best_cb.save_positions[1] ? copy(integ.u) : nothing
+    pre = integ.opts.save_on && ctx.save_everystep && !saved && !best_cb.save_positions[1] ?
+        copy(integ.u) : nothing
     # The slope before the affect!, which may change p, keeps the dense output on the step.
     pre_du = pre !== nothing && ctx.dense ? _derivative(ctx, integ.tdir * integ.t, pre) : nothing
     nsaved = length(ctx.ts)
