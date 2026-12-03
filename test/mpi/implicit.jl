@@ -739,7 +739,7 @@ const METHODS = (
             failed = make(comm) isa TSRosW ? sol.stats.nreject : sol.stats.nnonlinconvfail
             @test failed > 10
             budget = sol.stats.naccept + 10
-            capped = @test_logs solve(
+            capped = @test_logs (:warn, r"^Verbosity toggle: max_iters") solve(
                 ODEProblem(fn, heat0(rows), SPAN), make(comm); TOL..., maxiters = budget,
             )
             @test capped.retcode == ReturnCode.MaxIters
