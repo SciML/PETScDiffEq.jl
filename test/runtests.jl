@@ -10825,6 +10825,18 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
         @test maximum(diff(free.t)) > 0.1
         @test maximum(diff(capped.t)) <= 0.1 + 1.0e-10
         @test capped.stats.naccept > free.stats.naccept
+        # PETSc's step bounds, 1e-20 and 1e20, follow a span far from them.
+        rate!(du, u, k, t) = (du .= -k .* u; nothing)
+        for (k, T) in ((1.0e23, 1.0e-22), (1.0e-30, 1.0e30)),
+                alg in (PETScDiffEq.TSRK("5dp"), PETScDiffEq.TSRosW())
+            sol = SciMLBase.solve(SciMLBase.ODEProblem(rate!, [1.0], (0.0, T), k), alg)
+            @test sol.retcode == SciMLBase.ReturnCode.Success
+            @test sol.u[end][1] ≈ exp(-k * T) rtol = 1.0e-2
+        end
+        tiny = SciMLBase.ODEProblem(rate!, [1.0], (0.0, 1.0e-18), 1.0e18)
+        sol = SciMLBase.solve(tiny, alg; dtmax = 1.0e-21)
+        @test sol.retcode == SciMLBase.ReturnCode.Success
+        @test maximum(diff(sol.t)) <= 1.0e-21 * (1 + 1.0e-10)
     end
 
     @testset "dtmax bounds a step PETSc is handed, as OrdinaryDiffEq's does" begin
