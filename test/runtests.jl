@@ -7004,6 +7004,21 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             @test proposed[2] ≈ proposed[1] / 100
         end
 
+        @testset "a fixed-step solve goes on at dt after an event at a tstop" begin
+            local ramp = SciMLBase.ODEProblem(
+                (du, u, p, t) -> (du .= 1.0; nothing), [0.0, 0.0], (0.0, 1.0),
+            )
+            local kick = SciMLBase.ContinuousCallback((u, t, i) -> t - 0.6, i -> (i.u[2] += 1.0))
+            local fixed_at = (; dt = 0.25, adaptive = false, tstops = [0.6])
+            for alg in (PETScDiffEq.TSRK("4"), PETScDiffEq.TSImplicit("beuler"))
+                local plain = SciMLBase.solve(ramp, alg; fixed_at...)
+                local kicked = SciMLBase.solve(ramp, alg; fixed_at..., callback = kick)
+                @test kicked.t[(end - 2):end] ≈ [0.6, 0.85, 1.0]
+                @test kicked.t[kicked.t .> 0.6] ≈ plain.t[plain.t .> 0.6]
+                @test kicked.u[end] ≈ [1.0, 2.0]
+            end
+        end
+
         @testset "the affect! sees the relaxed step and its own proposal is kept" begin
             for vector in (false, true)
                 seen = map((1, 0.5)) do dtrelax
