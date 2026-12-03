@@ -10631,6 +10631,11 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             @test_throws msg SciMLBase.solve(prob, alg; kw...)
             @test_throws msg SciMLBase.init(prob, alg; kw...)
         end
+        for force_dtmin in (false, true)
+            integ = SciMLBase.init(prob, alg; dtmin = 1.0e-3, force_dtmin)
+            @test_throws "`dtmin` is NaN" integ.opts.dtmin = NaN
+            @test integ.opts.dtmin == 1.0e-3
+        end
         integ = SciMLBase.init(prob, alg)
         @test_throws "`set_proposed_dt!` was given a NaN step" SciMLBase.set_proposed_dt!(
             integ, NaN,
