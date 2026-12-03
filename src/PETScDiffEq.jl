@@ -42,7 +42,7 @@ matrix.
 
 `petsc_options` are command-line style tokens passed to PETSc for this solve,
 for example `["-ts_adapt_type", "none"]`. They are parsed after the options
-this package sets, so they win.
+this package sets, so they win, except for the few the solvers page lists as refused.
 
 A `comm` other than `MPI.COMM_SELF` runs the solve distributed over it, with `u0`
 holding this rank's rows; see the MPI section of the documentation. A `dm`, a DMDA, DMStag
@@ -61,7 +61,7 @@ TSRK(
     petsc_options::AbstractVector{<:AbstractString} = String[];
     comm::Union{Nothing, MPI.Comm} = nothing, dm = nothing,
 ) = TSRK(
-    _check_subtype("TSRK", subtype, _RK_ORDER), String[String(o) for o in petsc_options],
+    _check_subtype("TSRK", subtype, _RK_ORDER), _petsc_tokens(petsc_options),
     _alg_comm(comm, dm), dm,
 )
 
@@ -121,7 +121,7 @@ TSRosW(
     comm::Union{Nothing, MPI.Comm} = nothing, dm = nothing,
     autodiff = _default_autodiff(comm, dm),
 ) = TSRosW(
-    _check_subtype("TSRosW", subtype, _ROSW_ORDER), String[String(o) for o in petsc_options],
+    _check_subtype("TSRosW", subtype, _ROSW_ORDER), _petsc_tokens(petsc_options),
     _check_autodiff(autodiff),
     _alg_comm(comm, dm), dm,
 )
@@ -208,7 +208,7 @@ TSImplicit(
     autodiff = _default_autodiff(comm, dm),
 ) = TSImplicit(
     _drivable(subtype), nothing, _bdf_order(subtype, order),
-    String[String(o) for o in petsc_options], _check_autodiff(autodiff),
+    _petsc_tokens(petsc_options), _check_autodiff(autodiff),
     _alg_comm(comm, dm), dm,
 )
 TSImplicit(
@@ -218,7 +218,7 @@ TSImplicit(
     autodiff = _default_autodiff(comm, dm),
 ) = TSImplicit(
     _drivable(subtype), _theta(subtype, theta), _bdf_order(subtype, order),
-    String[String(o) for o in petsc_options], _check_autodiff(autodiff),
+    _petsc_tokens(petsc_options), _check_autodiff(autodiff),
     _alg_comm(comm, dm), dm,
 )
 
@@ -273,7 +273,7 @@ TSIRK(
 ) = TSIRK(
     nstages >= 1 ? Int(nstages) :
         throw(ArgumentError("`nstages` must be at least 1, got $nstages")),
-    String[String(o) for o in petsc_options], _check_autodiff(autodiff),
+    _petsc_tokens(petsc_options), _check_autodiff(autodiff),
     _alg_comm(comm, dm), dm,
 )
 
@@ -322,7 +322,7 @@ TSDAE(
     order = nothing, comm::Union{Nothing, MPI.Comm} = nothing, dm = nothing,
     autodiff = _default_autodiff(comm, dm),
 ) = TSDAE(
-    _drivable(subtype), _bdf_order(subtype, order), String[String(o) for o in petsc_options],
+    _drivable(subtype), _bdf_order(subtype, order), _petsc_tokens(petsc_options),
     _check_autodiff(autodiff), _alg_comm(comm, dm), dm,
 )
 
@@ -374,7 +374,7 @@ TSARKIMEX(
     autodiff = _default_autodiff(comm, dm),
 ) = TSARKIMEX(
     _check_subtype("TSARKIMEX", subtype, _ARKIMEX_ORDER, _ARKIMEX_DIRK),
-    String[String(o) for o in petsc_options], _check_autodiff(autodiff),
+    _petsc_tokens(petsc_options), _check_autodiff(autodiff),
     _alg_comm(comm, dm), dm,
 )
 
@@ -455,7 +455,7 @@ TSMPRK(
     comm::Union{Nothing, MPI.Comm} = nothing, dm = nothing,
 ) = TSMPRK(
     Vector{Int}(slow), Int[], String(subtype),
-    String[String(o) for o in petsc_options], _alg_comm(comm, dm), dm,
+    _petsc_tokens(petsc_options), _alg_comm(comm, dm), dm,
 )
 
 TSMPRK(
@@ -466,7 +466,7 @@ TSMPRK(
     comm::Union{Nothing, MPI.Comm} = nothing, dm = nothing,
 ) = TSMPRK(
     Vector{Int}(slow), Vector{Int}(medium), String(subtype),
-    String[String(o) for o in petsc_options], _alg_comm(comm, dm), dm,
+    _petsc_tokens(petsc_options), _alg_comm(comm, dm), dm,
 )
 
 const _SYMPLECTIC_TYPES = Dict(
@@ -518,7 +518,7 @@ function TSBasicSymplectic(
         ),
     )
     return TSBasicSymplectic(
-        name, String[String(o) for o in petsc_options], _alg_comm(comm, dm), dm,
+        name, _petsc_tokens(petsc_options), _alg_comm(comm, dm), dm,
     )
 end
 
@@ -584,7 +584,7 @@ function TSAlpha2(
         throw(ArgumentError("`radius` must be between 0 and 1, got $radius"))
     return TSAlpha2(
         radius === nothing ? nothing : Float64(radius),
-        String[String(o) for o in petsc_options], _check_autodiff(autodiff),
+        _petsc_tokens(petsc_options), _check_autodiff(autodiff),
         _alg_comm(comm, dm), dm,
     )
 end
@@ -603,16 +603,21 @@ A type another constructor covers, such as `"bdf"` or `"beuler"`, is treated as 
 constructor treats it. Whether any other type adapts is not known here, so it needs `dt`
 and gets no tolerance warning. Only `"euler"` and `"alpha"` have been run through this
 package's own convergence tests. `"alpha"` refuses `-snes_type ksponly`, as
-[`TSAlpha2`](@ref) does.
+[`TSAlpha2`](@ref) does. `"eimex"` refuses `explicit = true`, since from the right-hand side
+alone it integrates to zero.
 
-`"discgrad"`, `"eimex"`, `"mimex"` and `"mprk"` are refused: each is driven through a
+`"discgrad"`, `"mimex"` and `"mprk"` are refused: each is driven through a
 PETSc setup call this package does not make, and without it they crash or integrate to
 zero rather than saying anything. `"alpha2"` and `"basicsymplectic"` are refused too, since
 they need a second-order or partitioned problem; use [`TSAlpha2`](@ref) or
-[`TSBasicSymplectic`](@ref). PETSc runs `"glle"` only as a whole solve, with no single step
+[`TSBasicSymplectic`](@ref). So is `"pseudo"`, which runs past the final time toward a steady
+state. PETSc runs `"glle"` only as a whole solve, with no single step
 and no stop between steps. So `init` refuses it, and so does a solve with a callback, `tstops`,
 `d_discontinuities`, `isoutofdomain`, `unstable_check`, an adaptive `dtmin` or a Float32
-clock.
+clock. `"glee"` steps from vectors of its own that PETSc sets from the state only when the
+solve starts, so it refuses to go on from any other state: a change to `u` from a callback,
+`set_u!` or `u_modified!`, a `ContinuousCallback`'s event, a step `isoutofdomain` rejects,
+or `change_t_via_interpolation!`. `reinit!` starts it again.
 
 A `comm` other than `MPI.COMM_SELF` runs an explicit type as [`TSRK`](@ref) runs, and an
 implicit `"beuler"`, `"cn"`, `"theta"`, `"bdf"`, `"rosw"`, `"arkimex"`, `"irk"`, `"alpha"` or
@@ -635,7 +640,6 @@ const _NEEDS_OTHER_SETUP = Dict(
     "alpha2" => "is for a SecondOrderODEProblem; use TSAlpha2",
     "basicsymplectic" => "is for a DynamicalODEProblem or SecondOrderODEProblem; use TSBasicSymplectic",
     "discgrad" => "needs TSDiscGradSetFormulation",
-    "eimex" => "needs its own right-hand-side split, and integrates to zero without one",
     "mimex" => "needs TSRHSSplit to declare its slow and fast parts",
     "mprk" => "needs TSRHSSplit to declare its slow and fast parts",
     "pseudo" => "is pseudo-transient continuation toward a steady state and runs past the final time",
@@ -668,11 +672,11 @@ function TSGeneric(
     !explicit && t in _EXPLICIT_ONLY && throw(
         ArgumentError("`$t` is an explicit PETSc type, so it needs `explicit = true`"),
     )
-    explicit && t == "irk" && throw(
-        ArgumentError("`irk` is an implicit PETSc type, so it cannot take `explicit = true`"),
+    explicit && !(t in _EXPLICIT_ONLY) && throw(
+        ArgumentError("`$t` is an implicit PETSc type, so it cannot take `explicit = true`"),
     )
     return TSGeneric(
-        t, explicit, String[String(o) for o in petsc_options], _check_autodiff(autodiff),
+        t, explicit, _petsc_tokens(petsc_options), _check_autodiff(autodiff),
         _alg_comm(comm, dm), dm,
     )
 end
@@ -760,6 +764,28 @@ const _ARKIMEX_DIRK = (
     "s659a", "7510sal", "es7510sa", "759a", "s7511sal", "8614a", "8616sal", "es8516sal",
 )
 
+# PETSc takes a token as a name only when a letter follows its dash, so "-2" after a name is
+# its value. PETSc.parse_options would read it as a name, so it is joined to the name here.
+function _petsc_tokens(opts)
+    tokens = String[]
+    for o in opts
+        o = String(o)
+        if !isempty(tokens) && _petsc_name(tokens[end]) && !occursin("=", tokens[end]) &&
+                startswith(o, "-") && !_petsc_name(o)
+            tokens[end] *= "=" * o
+        else
+            push!(tokens, o)
+        end
+    end
+    return tokens
+end
+
+function _petsc_name(o)
+    startswith(o, "-") || return false
+    s = chopprefix(chopprefix(o, "-"), "-")
+    return !isempty(s) && isletter(first(s))
+end
+
 function _check_subtype(family, subtype, table, extra = ())
     t = String(subtype)
     haskey(table, t) || t in extra || throw(
@@ -791,6 +817,20 @@ SciMLBase.alg_order(alg::TSBasicSymplectic) = parse(Int, alg.subtype)
 SciMLBase.alg_order(::TSAlpha2) = 2
 SciMLBase.alg_order(alg::TSImplicit) = _implicit_order(alg.subtype, alg.theta, alg.order)
 SciMLBase.alg_order(alg::TSDAE) = _implicit_order(alg.subtype, nothing, alg.order)
+
+# The subtype comes from the options, with PETSc's default when they do not set it.
+function SciMLBase.alg_order(alg::TSGeneric)
+    t = alg.ts_type
+    value(name, default) = something(_option_value(alg.petsc_options, name), default)
+    t == "rk" && return _order(_RK_ORDER, "TSRK", value("ts_rk_type", "3bs"))
+    t == "rosw" && return _order(_ROSW_ORDER, "TSRosW", value("ts_rosw_type", "ra34pw2"))
+    t == "arkimex" && return _arkimex_order(value("ts_arkimex_type", "3"))
+    t == "irk" && return 2 * parse(Int, value("ts_irk_nstages", "3"))
+    t == "bdf" && return parse(Int, value("ts_bdf_order", "2"))
+    t == "theta" && return parse(Float64, value("ts_theta_theta", "0.5")) == 0.5 ? 2 : 1
+    t in ("beuler", "cn") && return _implicit_order(t, nothing, nothing)
+    throw(ArgumentError("no order is known for PETSc's `$t`"))
+end
 
 SciMLBase.allowscomplex(::AnyPETScTS) = true
 SciMLBase.allows_late_binding_tstops(::AnyPETScTS) = true
@@ -3428,6 +3468,13 @@ function _option_flag(opts, name)
     return value
 end
 
+function _option_value(opts, name)
+    i = findlast(o -> _names_option(o, name), opts)
+    i === nothing && return nothing
+    occursin("=", opts[i]) && return last(split(opts[i], "="; limit = 2))
+    return i < length(opts) && !startswith(opts[i + 1], "-") ? opts[i + 1] : nothing
+end
+
 # PETSc names are case-insensitive and the last setting wins; parse_options keys by spelling.
 function _last_spellings(opts)
     startswith(first(opts), "-") || return opts
@@ -5468,6 +5515,7 @@ mutable struct TSHandles{CTX, L, R, S}
     switched::Bool
     checks::Union{Nothing, Bool}
     rows::Union{Nothing, BitVector}
+    moved::Bool
 end
 
 # Finalizers run after atexit hooks, when freeing aborts, so exit frees live handles.
@@ -6339,7 +6387,7 @@ function _first_dt(
     return estimate
 end
 
-function _save_plan(R, t0, tf, tdir, saveat, save_everystep, save_start, save_end, save_on)
+function _save_plan(R, t0, tf, tdir, saveat, save_everystep, save_start, save_end)
     saveat_times = saveat isa Number ?
         collect(R, t0:abs(R(saveat)):tf) :
         sort!(tdir .* Vector{R}(collect(saveat)))
@@ -6349,7 +6397,7 @@ function _save_plan(R, t0, tf, tdir, saveat, save_everystep, save_start, save_en
     at_start(t) = abs(t - t0) <= _near(t0, bound)
     at_end(t) = abs(t - tf) <= _near(tf, bound)
     no_saveat = !(saveat isa Number) && isempty(saveat)
-    save_everystep = save_on && something(save_everystep, no_saveat)
+    save_everystep = something(save_everystep, no_saveat)
     save_start = something(
         save_start, save_everystep || no_saveat || saveat isa Number ||
             any(at_start, saveat_times),
@@ -6360,7 +6408,6 @@ function _save_plan(R, t0, tf, tdir, saveat, save_everystep, save_start, save_en
     save_end = something(
         save_end, save_everystep || no_saveat || saveat isa Number || any(at_end, saveat_times),
     )
-    save_on || empty!(saveat_times)
     # OrdinaryDiffEq drops and merges only t0 and tf themselves, not times a few ulps away.
     save_start || filter!(!=(t0), saveat_times)
     # OrdinaryDiffEq saves t0 once however often saveat lists it.
@@ -6630,7 +6677,7 @@ function _setup_problem(
     else
         zeros(S, n, n)
     end
-    save_args = (saveat, save_everystep, save_start, save_end, save_on)
+    save_args = (saveat, save_everystep, save_start, save_end)
     saveat_times, save_everystep, save_start, save_end, end_saveat, bound =
         _save_plan(R, t0, tf, tdir, save_args...)
     no_saveat = !(saveat isa Number) && isempty(saveat)
@@ -6733,7 +6780,7 @@ function _setup_problem(
         Any[], Union{Nothing, Vector{S}}[nothing, nothing], false, nothing, dms,
         !initialized, f_init, jac_init, something(abstol, 1.0e-6), something(reltol, 1.0e-3),
         nothing, nothing, nothing, false, alg, String[alg.petsc_options; extra_options],
-        false, nothing, nothing,
+        false, nothing, nothing, false,
     )::TSHandles
     if comm !== nothing && MPI.Comm_size(comm) > 1
         PARALLEL_HANDLES[h] = nothing
@@ -6982,6 +7029,12 @@ function _setup_problem(
                 ArgumentError(
                     "`$chosen` is an explicit PETSc type, so it needs " *
                         "`TSGeneric(\"$chosen\"; explicit = true)` rather than an option",
+                ),
+            )
+            !_uses_ifunction(alg) && chosen == "eimex" && throw(
+                ArgumentError(
+                    "`eimex` is an implicit PETSc type and integrates to zero from the " *
+                        "right-hand side alone; use `TSGeneric(\"eimex\")` or `TSImplicit(\"eimex\")`",
                 ),
             )
             !_uses_ifunction(alg) && chosen == "irk" && throw(
@@ -7246,7 +7299,8 @@ function _assemble(
         pop!(ctx.us)
         ctx.dense && pop!(ctx.dus)
     end
-    if !h.save_start && length(ctx.ts) > 1 &&
+    # Only a start point the setup recorded is dropped; a callback's save at t0 stays.
+    if ctx.save_start && !h.save_start && length(ctx.ts) > 1 &&
             abs(ctx.ts[1] - t0) <= _near(t0, ctx.tbound) && !insorted(ctx.ts[1], ctx.saveat)
         popfirst!(ctx.ts)
         popfirst!(ctx.us)
@@ -7719,6 +7773,11 @@ function _solve_unlocked(
             "adaptive `dtmin`",
     )
     ctx, pl = h.ctx, h.petsclib
+    # An integrator reads save_on at each save, as OrdinaryDiffEq does; here it holds throughout.
+    if get(kwargs, :save_on, true) !== true
+        ctx.save_everystep = false
+        empty!(ctx.saveat)
+    end
     tend, uend, st, retried = h.t0, copy(h.u0), nothing, false
     try
         prob = _with_p(prob, h.ctx.p)
@@ -7946,10 +8005,10 @@ function _setopt_unlocked(o::PETScIntegratorOpts{H, R}, name::Symbol, v) where {
     name in (:abstol, :reltol) && (v = _flat_tol(v, _state_size(h), name))
     name in (:abstol, :reltol) &&
         _checked_everywhere(() -> _check_tol(v, length(h.u0), name), h.ctx.comm)
-    name === :dtmax && isnan(v) && throw(ArgumentError("`dtmax` is NaN"))
+    name in (:dtmin, :dtmax) && isnan(v) && throw(ArgumentError("`$name` is NaN"))
     name === :dtmax && iszero(v) && throw(ArgumentError("`dtmax` is zero"))
     changed = name === :adaptive && v != getfield(o, :adaptive)
-    changed && h !== nothing && !h.destroyed && _check_live_adaptive(h)
+    changed && h !== nothing && !h.destroyed && _check_live_adaptive(h, v)
     setfield!(
         o, name, name in (:dtmin, :dtmax) ? R(v) : name === :maxiters ? _step_limit(v) : v,
     )
@@ -7994,11 +8053,12 @@ end
 Base.setproperty!(o::PETScIntegratorOpts, name::Symbol, v) =
     _locked(() -> _setopt_unlocked(o, name, v))
 
-function _check_live_adaptive(h::TSHandles)
+function _check_live_adaptive(h::TSHandles, adaptive)
     pl, ctx = h.petsclib, h.ctx
     adapts = ctx.adapts
-    adapts === false && return nothing
-    why = adapts === nothing ? "PETScDiffEq does not know whether `$(ctx.alg_name)` has an " *
+    adapts === false && !adaptive && return nothing
+    why = adapts === false ? "`$(ctx.alg_name)` has no embedded error estimate in PETSc" :
+        adapts === nothing ? "PETScDiffEq does not know whether `$(ctx.alg_name)` has an " *
         "error estimate" :
         ctx.alg_name == "alpha2" ? "`alpha2` sets up its error estimate when it starts" :
         any(s -> _names_option(s, "ts_adapt_type"), h.user_options) ?
@@ -8073,7 +8133,7 @@ initializes a DAE again. Assigning `u` or `t` takes effect at the next step, as 
 These are in the types PETSc steps in. The clock, and so `t`, `dt` and the saved times, is
 `Float32` for a `Float32` or `ComplexF32` state with a `Float32` span and `Float64`
 otherwise, whatever the span's type. The state is the problem's own, except that a
-whole-number one is stepped in `Float64` and a single-precision one with a `Float64` span in
+whole-number one is stepped in `Float64` by an adaptive method and a single-precision one with a `Float64` span in
 double precision, while the solution it saves stays in single. For a `DynamicalODEProblem` or
 `SecondOrderODEProblem` the state is an `ArrayPartition` of the velocity and the position, as
 in OrdinaryDiffEq. An array-shaped `u0` gives `u`, `uprev` and every state read from the
@@ -8086,7 +8146,8 @@ carries the options OrdinaryDiffEq's integrator exposes where PETSc has them. As
 `maxiters`, `save_everystep`, `save_start`, `save_end`, `save_discretes`, `unstable_check`,
 `isoutofdomain`, `dtmin` or `adaptive` takes effect at once, a fixed step going on at the
 step PETSc proposed last. `adaptive` raises an `ArgumentError` for `TSAlpha2`, a `TSGeneric`
-type PETScDiffEq does not know, or options that pick `-ts_adapt_type`. `tstops` and `saveat`
+type PETScDiffEq does not know, or options that pick `-ts_adapt_type`, and `adaptive = true`
+does for a method with no error estimate, such as `TSRK("4")`. `tstops` and `saveat`
 are the live queues keyed by `tdir * t`, with `saveat` keeping the times already passed;
 `unstable_check` and `isoutofdomain` are `nothing` unless given; `dense`, `save_idxs`,
 `calck`, `internalnorm`, `callback` and `force_dtmin` are fixed at `init`.
@@ -8177,7 +8238,17 @@ end
 function Base.setproperty!(integ::PETScIntegrator, name::Symbol, v)
     name === :p && return _locked(() -> _set_p_unlocked(integ, v))
     name === :u && _check_length(getfield(integ, :u), v)
+    name === :dtcache && return _locked(() -> _set_dtcache_unlocked(integ, v))
     return setfield!(integ, name, convert(fieldtype(typeof(integ), name), v))
+end
+
+# A fixed-step solve takes each step at `dtcache`, as OrdinaryDiffEq's does.
+function _set_dtcache_unlocked(integ::PETScIntegrator, v)
+    v = convert(fieldtype(typeof(integ), :dtcache), v)
+    h = integ.h
+    v == getfield(integ, :dtcache) || !h.fixed || integ.finished ||
+        isnan(v) || iszero(v) || LibPETSc.TSSetTimeStep(h.petsclib, h.ts, integ.tdir * v)
+    return setfield!(integ, :dtcache, v)
 end
 
 Base.getproperty(integ::PETScIntegrator, name::Symbol) =
@@ -8325,6 +8396,7 @@ DiffEqBase.get_tstops_max(integ::PETScIntegrator) = last(integ.tstops)
 
 function _set_u_unlocked(integ::PETScIntegrator, u)
     _check_length(integ.u, u, integ.h.ctx.comm)
+    integ.finished || _glee_moves(integ, u) && throw(ArgumentError(_GLEE_MOVED))
     copyto!(integ.u, u)
     integ.finished && return nothing
     _write_state!(integ.h, integ.u)
@@ -8471,6 +8543,12 @@ SciMLBase.initialize_dae!(integ::PETScIntegrator, init = _initializealg(integ)) 
 
 function _set_t_unlocked(integ::PETScIntegrator, t)
     isnan(t) && throw(ArgumentError("`set_t!` was given a NaN time"))
+    integ.tdir * t > integ.h.tf && throw(
+        ArgumentError(
+            "cannot set the time to $t, beyond the final time $(integ.tdir * integ.h.tf); " *
+                "PETScDiffEq cannot integrate past the problem's tspan",
+        ),
+    )
     integ.t = oftype(integ.t, t)
     _end_step_here!(integ)
     integ.finished && return nothing
@@ -8500,7 +8578,9 @@ function _change_t_unlocked(
     ) where {T}
     t = oftype(integ.t, t)
     integ.finished && return _change_t_finished!(integ, t, T)
-    copyto!(integ.u, _state_at(integ, t))
+    x = _state_at(integ, t)
+    _glee_moves(integ, x) && (integ.h.moved = true)
+    copyto!(integ.u, x)
     integ.t = t
     integ.dt = integ.t - integ.tprev
     _end_step_here!(integ)
@@ -8568,7 +8648,8 @@ function _rewind_saves!(integ::PETScIntegrator)
     while ctx.saveat_idx > 1 && ctx.saveat[ctx.saveat_idx - 1] > s
         ctx.saveat_idx -= 1
     end
-    ctx.save_everystep && !_last_recorded(ctx, s) && _record_end!(ctx, s, integ.u)
+    integ.opts.save_on && ctx.save_everystep && !_last_recorded(ctx, s) &&
+        _record_end!(ctx, s, integ.u)
     return nothing
 end
 
@@ -8922,6 +9003,7 @@ function _rollback!(integ::PETScIntegrator, t, dt, interpolate::Bool)
     end
     integ.t = t
     _dirty!(h.ctx)
+    _glee_moves(integ) && (integ.h.moved = true)
     _write_state!(h, integ.u)
     LibPETSc.TSSetTime(pl, h.ts, integ.tdir * t)
     LibPETSc.TSSetTimeStep(pl, h.ts, integ.tdir * dt)
@@ -8967,7 +9049,8 @@ function _apply_continuous_callbacks!(integ::PETScIntegrator, dt)
     best_cb.rootfind === SciMLBase.NoRootFind ? fill!(residual, 0.0) :
         _fill_conditions!(residual, integ, best_cb, integ.t)
     best_cb.save_positions[1] && !saved && _save_here!(integ)
-    pre = ctx.save_everystep && !saved && !best_cb.save_positions[1] ? copy(integ.u) : nothing
+    pre = integ.opts.save_on && ctx.save_everystep && !saved && !best_cb.save_positions[1] ?
+        copy(integ.u) : nothing
     # The slope before the affect!, which may change p, keeps the dense output on the step.
     pre_du = pre !== nothing && ctx.dense ? _derivative(ctx, integ.tdir * integ.t, pre) : nothing
     nsaved = length(ctx.ts)
@@ -8982,8 +9065,10 @@ function _apply_continuous_callbacks!(integ::PETScIntegrator, dt)
     integ.finished && return true
     # OrdinaryDiffEq saves no discretes after an affect! that clears the discontinuity.
     modified = _anywhere(ctx.comm, integ.derivative_discontinuity)
-    stop === nothing ||
-        (_stop!(integ, best_cb, stop, (nsaved, pre, pre_du), best_crossing, modified); return true)
+    if stop !== nothing
+        _stop!(integ, best_cb, stop, (nsaved, pre, pre_du), best_crossing, modified, false)
+        return stop
+    end
     modified && _reinitialize!(integ, best_cb.initializealg, before, slope)
     integ.finished && return true
     integ.derivative_discontinuity = false
@@ -8998,7 +9083,8 @@ function _apply_continuous_callbacks!(integ::PETScIntegrator, dt)
     return true
 end
 
-function _apply_callbacks!(integ::PETScIntegrator, saved::Bool)
+# As in OrdinaryDiffEq, a terminate! ends the solve once the later callbacks have run.
+function _apply_callbacks!(integ::PETScIntegrator, saved::Bool, stopped = nothing)
     h = integ.h
     ctx = h.ctx
     for cb in integ.callbacks
@@ -9012,10 +9098,16 @@ function _apply_callbacks!(integ::PETScIntegrator, saved::Bool)
         before = ctx.dae ? copy(integ.u) : _check_residual(integ, cb.initializealg)
         stop = _affect!(() -> _checked_everywhere(() -> cb.affect!(integ), ctx.comm), integ)
         integ.finished && return nothing
-        stop === nothing || (_stop!(integ, cb, stop, nothing); return nothing)
+        if stop !== nothing
+            stopped = stop
+            integ.derivative_discontinuity = false
+            _stop!(integ, cb, stop, nothing, nothing, true, false)
+            continue
+        end
         if _anywhere(ctx.comm, integ.derivative_discontinuity)
             _reinitialize!(integ, cb.initializealg, before)
             integ.finished && return nothing
+            _glee_moves(integ) && (h.moved = true)
             _write_state!(h, integ.u)
             LibPETSc.TSRestartStep(h.petsclib, h.ts)
             _dirty!(ctx)
@@ -9029,12 +9121,13 @@ function _apply_callbacks!(integ::PETScIntegrator, saved::Bool)
             _save_discretes!(integ, cb)
         end
     end
+    stopped === nothing || _finish!(integ, stopped)
     return nothing
 end
 
 function _initialize_callbacks!(integ::PETScIntegrator, initialize_save::Bool)
     h = integ.h
-    cbs = (integ.callbacks..., integ.continuous...)
+    cbs = (integ.continuous..., integ.callbacks...)
     before = copy(integ.u)
     modified = false
     _checked_everywhere(h.ctx.comm) do
@@ -9051,6 +9144,7 @@ function _initialize_callbacks!(integ::PETScIntegrator, initialize_save::Bool)
     initialize_save && integ.opts.save_discretes && _discretes(integ.sol) !== nothing &&
         SciMLBase.save_discretes_if_enabled!(integ, integ.opts.callback; skip_duplicates = true)
     _everywhere(h.ctx.comm, integ.u == before) && return nothing
+    _glee_moves(integ) && (integ.h.moved = true)
     copyto!(integ.uprev, integ.u)
     _write_state!(h, integ.u)
     LibPETSc.TSRestartStep(h.petsclib, h.ts)
@@ -9167,6 +9261,7 @@ function _reject_step!(integ::PETScIntegrator, before, outer, taken)
         integ.t = integ.tprev
         copyto!(integ.u, integ.uprev)
     end
+    _glee_moves(integ) && (integ.h.moved = true)
     _write_state!(h, integ.u)
     LibPETSc.TSSetTime(pl, h.ts, integ.tdir * integ.t)
     LibPETSc.TSSetStepNumber(pl, h.ts, LibPETSc.PetscInt(nstep))
@@ -9219,6 +9314,7 @@ function _take_written_state!(integ::PETScIntegrator, restart::Bool = true)
     h = integ.h
     held = _with_u(u -> _read_state!(integ.ucache, h.ctx, u), h)
     _everywhere(h.ctx.comm, held == integ.u) && return nothing
+    _glee_moves(integ) && (integ.h.moved = true)
     _write_state!(h, integ.u)
     restart && LibPETSc.TSRestartStep(h.petsclib, h.ts)
     _dirty!(h.ctx)
@@ -9231,11 +9327,27 @@ function _take_discontinuity!(integ::PETScIntegrator)
     _reinitialize!(integ, nothing, h.ctx.dae ? copy(h.ctx.end_u) : nothing)
     integ.derivative_discontinuity = false
     integ.finished && return nothing
+    _glee_moves(integ) && (integ.h.moved = true)
     _write_state!(h, integ.u)
     LibPETSc.TSRestartStep(h.petsclib, h.ts)
     _dirty!(h.ctx)
     return nothing
 end
+
+# GLEE steps from vectors of its own, which PETSc sets from the state only at setup.
+function _glee_moves(integ::PETScIntegrator, u = integ.u)
+    h = integ.h
+    LibPETSc.TSGetType(h.petsclib, h.ts) == "glee" || return false
+    held = _with_u(v -> _read_state!(similar(integ.u), h.ctx, v), h)
+    return !_everywhere(h.ctx.comm, held == u)
+end
+
+const _GLEE_MOVED =
+    "PETSc's `glee` steps from vectors of its own that it sets from the state only when " *
+    "the solve starts, so it cannot step on from a state it did not step to: one changed " *
+    "by a callback, `set_u!` or `u_modified!`, a ContinuousCallback's event, a step " *
+    "`isoutofdomain` rejects, or `change_t_via_interpolation!`; use another type such as " *
+    "`TSRK(\"4\")`, or `reinit!` to start again"
 
 _times(R, ts) = ts isa Number ? [R(ts)] : collect(R, ts)
 
@@ -9439,6 +9551,7 @@ function _reuse!(
     h.save_start, h.save_end, h.end_saveat = plan[3], plan[4], plan[5]
     h.stopped = 0
     h.init_failed = !initialized
+    h.moved = false
     h.ad_calls === nothing || (h.ad_calls[] = 0)
     _write_state!(h, u0)
     LibPETSc.TSSetTime(pl, ts, t0)
@@ -9456,6 +9569,10 @@ function _reuse!(
     foreach(m -> @warn(m), a.warnings)
     return true
 end
+
+# As in OrdinaryDiffEq, a restart writes into the arrays the integrator holds, which callers
+# may keep.
+_refill(old, new) = typeof(old) === typeof(new) && size(old) == size(new) ? copyto!(old, new) : new
 
 function _reinit_unlocked(
         integ::PETScIntegrator, u0 = integ.prob.u0;
@@ -9560,12 +9677,12 @@ function _reinit_unlocked(
         setfield!(integ, :p, convert(fieldtype(typeof(integ), :p), h.ctx.p))
         integ.prob = _with_p(integ.prob, integ.p)
     end
-    integ.u = _integ_state(h.ctx, h.u0)
-    integ.uprev = _integ_state(h.ctx, h.u0)
+    integ.u = _refill(integ.u, _integ_state(h.ctx, h.u0))
+    integ.uprev = _refill(integ.uprev, _integ_state(h.ctx, h.u0))
     integ.f = integ.prob.f
-    integ.ucache = _integ_state(h.ctx, h.u0)
-    integ.tmp1 = _integ_state(h.ctx, h.u0, similar)
-    integ.tmp2 = _integ_state(h.ctx, h.u0, similar)
+    integ.ucache = _refill(integ.ucache, _integ_state(h.ctx, h.u0))
+    integ.tmp1 = _refill(integ.tmp1, _integ_state(h.ctx, h.u0, similar))
+    integ.tmp2 = _refill(integ.tmp2, _integ_state(h.ctx, h.u0, similar))
     integ.tdir = h.tdir
     integ.t = _user_t(h.tdir, h.t0)
     integ.tprev = _user_t(h.tdir, h.t0)
@@ -9628,7 +9745,7 @@ function _finish!(integ::PETScIntegrator, retcode = nothing)
     h = integ.h
     retcode === nothing || (integ.sol = SciMLBase.solution_new_retcode(integ.sol, retcode))
     _checked_everywhere(h.ctx.comm) do
-        for cb in (integ.callbacks..., integ.continuous...)
+        for cb in (integ.continuous..., integ.callbacks...)
             cb.finalize(cb, integ.u, integ.t, integ)
         end
     end
@@ -9685,13 +9802,16 @@ function _affect!(f, integ::PETScIntegrator)
     return stop
 end
 
-function _stop!(integ::PETScIntegrator, cb, retcode, pre, crossing = nothing, modified = true)
+function _stop!(
+        integ::PETScIntegrator, cb, retcode, pre, crossing = nothing, modified = true,
+        finish = true,
+    )
     pre === nothing || _record_pre!(integ.h.ctx, integ.tdir * integ.t, pre..., modified)
     if cb.save_positions[2] && modified
         _save_here!(integ)
         _save_discretes!(integ, cb, crossing)
     end
-    _finish!(integ, retcode)
+    finish && _finish!(integ, retcode)
     return nothing
 end
 
@@ -9902,6 +10022,7 @@ function _step_unlocked(integ::PETScIntegrator, outer = nothing)
     outer === nothing && _take_written_time!(integ)
     outer === nothing && _take_written_state!(integ)
     outer === nothing && _take_written_tolerances!(integ)
+    h.moved && throw(ArgumentError(_GLEE_MOVED))
     # A live switch of `adaptive` steps on from the step PETSc has proposed.
     if outer === nothing && h.switched
         integ.dtcache = integ.tdir * LibPETSc.TSGetTimeStep(pl, h.ts)
@@ -9994,9 +10115,9 @@ function _step_unlocked(integ::PETScIntegrator, outer = nothing)
     isempty(integ.callbacks) && isempty(integ.continuous) || _live_stats!(integ)
     fired = _apply_continuous_callbacks!(integ, dtprev)
     integ.finished && return nothing
-    saved = !fired && _save_step!(integ, integ.t, true)
+    saved = fired === false && _save_step!(integ, integ.t, true)
     # Discrete callbacks run with the stop they landed on still at the head of the queue.
-    _apply_callbacks!(integ, saved)
+    _apply_callbacks!(integ, saved, fired isa Bool ? nothing : fired)
     while !isempty(integ.tstops) &&
             integ.tstops[1] <= integ.tdir * integ.t + _near(integ.t, ctx.tbound)
         popfirst!(integ.tstops)
