@@ -8976,7 +8976,10 @@ function _apply_continuous_callbacks!(integ::PETScIntegrator, dt)
         end
     end
     best === nothing && return false
-    if SciMLBase.isadaptive(integ) && best_cb.dtrelax != 1
+    if !SciMLBase.isadaptive(integ)
+        # A fixed-step solve goes on at `dt` after the event, as OrdinaryDiffEq's does.
+        dt = integ.dtcache
+    elseif best_cb.dtrelax != 1
         dt = integ.tdir * max(nextfloat(abs(integ.opts.dtmin)), abs(dt) * best_cb.dtrelax)
     end
     saved = _save_step!(integ, best, false; slack = zero(best))
