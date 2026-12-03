@@ -9004,8 +9004,10 @@ function _apply_continuous_callbacks!(integ::PETScIntegrator, dt)
     integ.finished && return true
     # OrdinaryDiffEq saves no discretes after an affect! that clears the discontinuity.
     modified = _anywhere(ctx.comm, integ.derivative_discontinuity)
-    stop === nothing ||
-        (_stop!(integ, best_cb, stop, (nsaved, pre, pre_du), best_crossing, modified); return true)
+    if stop !== nothing
+        _stop!(integ, best_cb, stop, (nsaved, pre, pre_du), best_crossing, modified, false)
+        return stop
+    end
     modified && _reinitialize!(integ, best_cb.initializealg, before, slope)
     integ.finished && return true
     integ.derivative_discontinuity = false
@@ -9020,7 +9022,8 @@ function _apply_continuous_callbacks!(integ::PETScIntegrator, dt)
     return true
 end
 
-function _apply_callbacks!(integ::PETScIntegrator, saved::Bool)
+# As in OrdinaryDiffEq, a terminate! ends the solve once the later callbacks have run.
+function _apply_callbacks!(integ::PETScIntegrator, saved::Bool, stopped = nothing)
     h = integ.h
     ctx = h.ctx
     for cb in integ.callbacks
@@ -9034,7 +9037,12 @@ function _apply_callbacks!(integ::PETScIntegrator, saved::Bool)
         before = ctx.dae ? copy(integ.u) : _check_residual(integ, cb.initializealg)
         stop = _affect!(() -> _checked_everywhere(() -> cb.affect!(integ), ctx.comm), integ)
         integ.finished && return nothing
-        stop === nothing || (_stop!(integ, cb, stop, nothing); return nothing)
+        if stop !== nothing
+            stopped = stop
+            integ.derivative_discontinuity = false
+            _stop!(integ, cb, stop, nothing, nothing, true, false)
+            continue
+        end
         if _anywhere(ctx.comm, integ.derivative_discontinuity)
             _reinitialize!(integ, cb.initializealg, before)
             integ.finished && return nothing
@@ -9051,6 +9059,7 @@ function _apply_callbacks!(integ::PETScIntegrator, saved::Bool)
             _save_discretes!(integ, cb)
         end
     end
+    stopped === nothing || _finish!(integ, stopped)
     return nothing
 end
 
@@ -9707,13 +9716,16 @@ function _affect!(f, integ::PETScIntegrator)
     return stop
 end
 
-function _stop!(integ::PETScIntegrator, cb, retcode, pre, crossing = nothing, modified = true)
+function _stop!(
+        integ::PETScIntegrator, cb, retcode, pre, crossing = nothing, modified = true,
+        finish = true,
+    )
     pre === nothing || _record_pre!(integ.h.ctx, integ.tdir * integ.t, pre..., modified)
     if cb.save_positions[2] && modified
         _save_here!(integ)
         _save_discretes!(integ, cb, crossing)
     end
-    _finish!(integ, retcode)
+    finish && _finish!(integ, retcode)
     return nothing
 end
 
@@ -10016,9 +10028,9 @@ function _step_unlocked(integ::PETScIntegrator, outer = nothing)
     isempty(integ.callbacks) && isempty(integ.continuous) || _live_stats!(integ)
     fired = _apply_continuous_callbacks!(integ, dtprev)
     integ.finished && return nothing
-    saved = !fired && _save_step!(integ, integ.t, true)
+    saved = fired === false && _save_step!(integ, integ.t, true)
     # Discrete callbacks run with the stop they landed on still at the head of the queue.
-    _apply_callbacks!(integ, saved)
+    _apply_callbacks!(integ, saved, fired isa Bool ? nothing : fired)
     while !isempty(integ.tstops) &&
             integ.tstops[1] <= integ.tdir * integ.t + _near(integ.t, ctx.tbound)
         popfirst!(integ.tstops)
