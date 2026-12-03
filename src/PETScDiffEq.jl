@@ -6983,7 +6983,11 @@ function _setup_problem(
                 h.opts = PETScCompat.PetscOptions(petsclib; parsed...)
                 try
                     # Monitors and viewers are made here, so they follow the solve's own options.
-                    _with_options(() -> LibPETSc.TSSetFromOptions(petsclib, ts), h)
+                    _with_options(h) do
+                        LibPETSc.TSSetFromOptions(petsclib, ts)
+                        any(o -> _names_option(o, "ts_view"), effective_options) &&
+                            _open_ts_view(petsclib, something(comm, MPI.COMM_SELF))
+                    end
                     # Set after the options, as -ts_monitor_cancel removes every monitor set before.
                     LibPETSc.TSMonitorSet(petsclib, ts, ptrs.monitor, ctxptr)
                 catch e
@@ -7393,6 +7397,27 @@ function _warn_unread_options(h::TSHandles)
     @warn "PETSc never read $list from `petsc_options`, so $it had no effect on this " *
         "solve; PETSc ignores a name it does not know, and the options of a type or " *
         "object the solve does not use" maxlog = 1 _id = Symbol(:unread, list)
+    return nothing
+end
+
+# TSSolve opens the -ts_view viewer only after its last step, which a viewer that cannot
+# open would then lose, so it is opened once here, where the options are refused.
+function _open_ts_view(pl, comm)
+    name = _petsc_version(pl) >= v"3.23" ? :PetscOptionsCreateViewer : :PetscOptionsGetViewer
+    viewer, format = Ref{Ptr{Cvoid}}(C_NULL), Ref{Cint}(0)
+    set = Ref{LibPETSc.PetscBool}(LibPETSc.PETSC_FALSE)
+    _check_code(
+        ccall(
+            _symbol(pl, name), _Err,
+            (
+                MPI.API.MPI_Comm, Ptr{Cvoid}, Ptr{Cchar}, Cstring, Ptr{Ptr{Cvoid}}, Ptr{Cint},
+                Ptr{LibPETSc.PetscBool},
+            ),
+            comm, C_NULL, C_NULL, "-ts_view", viewer, format, set,
+        ),
+    )
+    viewer[] == C_NULL ||
+        _check_code(ccall(_symbol(pl, :PetscViewerDestroy), _Err, (Ptr{Ptr{Cvoid}},), viewer))
     return nothing
 end
 
