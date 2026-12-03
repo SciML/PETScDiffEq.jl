@@ -5987,6 +5987,24 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             @test integ.t > 0
         end
 
+        @testset "tolerances that are both zero are refused" begin
+            off = "`abstol` and `reltol` are both zero"
+            @test_throws off SciMLBase.solve(prob, alg; abstol = 0.0, reltol = 0.0)
+            @test_throws "$off for a component" SciMLBase.solve(
+                prob, alg; abstol = [1.0e-8, 0.0], reltol = 0.0,
+            )
+            @test SciMLBase.solve(prob, alg; abstol = [1.0e-8, 0.0]).retcode ==
+                SciMLBase.ReturnCode.Success
+            @test SciMLBase.solve(prob, alg; abstol = 0.0, reltol = 1.0e-6).retcode ==
+                SciMLBase.ReturnCode.Success
+            integ = SciMLBase.init(prob, alg; reltol = 0.0)
+            @test_throws off integ.opts.abstol = 0.0
+            @test integ.opts.abstol == 1.0e-6
+            integ.opts.abstol = [1.0e-8, 1.0e-8]
+            integ.opts.abstol[2] = 0.0
+            @test_throws "$off for a component" SciMLBase.step!(integ)
+        end
+
         @testset "a non-adaptive method still warns" begin
             @test_logs (:warn,) match_mode = :any SciMLBase.solve(
                 prob, PETScDiffEq.TSImplicit("beuler"); dt = 1.0e-3,
