@@ -29,6 +29,12 @@ they take no `nlsolve`, and when SNES fails the solve returns at `t0` with
 `ReturnCode.InitialFailure`. A start that already passes the check is left untouched, and
 `reinit!` initializes again unless given `reinit_dae = false`.
 
+On a `DAEProblem`, `reinit!(integrator, u0; t0, tf)` starts from the derivative the integrator
+holds when `u0` and `t0` are the state and time that derivative belongs to, as when a finished
+solve is continued with `reinit!(integrator, copy(integrator.u); t0 = integrator.t, tf)`. It
+starts from the problem's `du0` at any other state or time, when no `u0` is passed, and after
+`integrator.p` is set or a callback or `derivative_discontinuity!` marks a discontinuity there.
+
 On a communicator other than `MPI.COMM_SELF` they run wherever they run serially, and SNES
 solves the whole state on the communicator, each rank its own rows, with the distributed
 Jacobian of the solve: the problem's `jac` filling this rank's rows of the sparse
