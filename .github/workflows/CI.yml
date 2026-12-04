@@ -69,6 +69,12 @@ jobs:
             arch: x86
             group: All
             part: 5/5
+          # PETScAdjoint alone, as beside the other large testsets it outgrew 4 GiB (#516).
+          - version: '1.10'
+            os: ubuntu-latest
+            arch: x86
+            group: All
+            part: alone
           # Apple silicon, where PETSc_jll and MPI come from other builds than on Linux.
           - version: '1.10'
             os: macos-latest
@@ -98,6 +104,7 @@ jobs:
           GROUP: ${{ matrix.group }}
           MPI_RANKS: ${{ matrix.group == 'MPI' && matrix.ranks || '' }}
           TEST_PART: ${{ matrix.group != 'MPI' && matrix.part || '' }}
+          TEST_ALONE: ${{ matrix.arch == 'x86' && 'PETScAdjoint' || '' }}
         # PETSc.jl 0.5 needs Julia 1.12, so 1.10 cannot take the latest compatible versions.
         with:
           force_latest_compatible_version: ${{ matrix.version == '1.10' && 'false' || 'auto' }}
