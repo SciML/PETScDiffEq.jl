@@ -91,19 +91,27 @@ GROUP in ("All", "Core", "MPI") ||
 is_mpi(s) = Meta.isexpr(s, :macrocall) && s.args[1] === Symbol("@testset") && s.args[3] == "MPI"
 
 # TEST_PART=k/n runs every n-th top-level testset from the k-th on, so n processes cover the file.
+# TEST_ALONE names top-level testsets, comma-separated, that the k/n parts leave out and
+# TEST_PART=alone runs by themselves, so a large one gets a process of its own.
+const ALONE = split(get(ENV, "TEST_ALONE", ""), ','; keepempty = false)
 const PART = let part = get(ENV, "TEST_PART", "")
-    isempty(part) ? (1, 1) : Tuple(parse.(Int, split(part, '/')))
+    isempty(part) ? (1, 1) : part == "alone" ? (0, 0) : Tuple(parse.(Int, split(part, '/')))
 end
-length(PART) == 2 && 1 <= PART[1] <= PART[2] ||
-    error("TEST_PART is k/n with 1 <= k <= n, not $(ENV["TEST_PART"])")
+PART == (0, 0) ? !isempty(ALONE) || error("TEST_PART=alone needs TEST_ALONE") :
+    length(PART) == 2 && 1 <= PART[1] <= PART[2] ||
+    error("TEST_PART is k/n with 1 <= k <= n, or alone, not $(ENV["TEST_PART"])")
 is_testset(s) = Meta.isexpr(s, :&&) ? is_testset(s.args[end]) :
     Meta.isexpr(s, :macrocall) && s.args[1] === Symbol("@testset")
+testset_name(s) = Meta.isexpr(s, :&&) ? testset_name(s.args[end]) : s.args[3]
+is_alone(s) = testset_name(s) in ALONE
 
 # Julia compiles a block as one thunk before running any of it, so each testset stands alone.
 macro each_toplevel(ts, block)
     stmts = filter(s -> GROUP == "All" || (GROUP == "MPI") == is_mpi(s), block.args)
     tests = findall(is_testset, stmts)
-    deleteat!(stmts, setdiff(tests, tests[PART[1]:PART[2]:end]))
+    shared = filter(i -> !is_alone(stmts[i]), tests)
+    keep = PART == (0, 0) ? setdiff(tests, shared) : shared[PART[1]:PART[2]:end]
+    deleteat!(stmts, setdiff(tests, keep))
     isdefined(Test, :push_testset) &&
         return esc(Expr(:toplevel, :(Test.push_testset($ts)), stmts..., :(Test.pop_testset())))
     wrap(s) = Meta.isexpr(s, :macrocall) && s.args[1] === Symbol("@testset") ? :(Test.@with_testset $ts $s) : s
