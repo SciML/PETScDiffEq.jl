@@ -930,7 +930,7 @@ mutable struct TSContext{R, S, A, F, F2, JAC, JBUF, P, L, V}
     flat_vec::Any
     wrapped_u::Any
     forced::Bool
-    stuck::Union{Nothing, String}
+    stuck::Union{Nothing, Pair{Symbol, String}}
     nfail::Int
     nits::Int
     tbound::R
@@ -2100,7 +2100,7 @@ function _post_step_serial!(ctx, ts)
             u = _read_state!(ctx.u, ctx, flat)
             ctx.unstable !== nothing &&
                 ctx.unstable(ctx.tdir * hnext, _as_u0(ctx, u), ctx.p, _user_t(ctx.tdir, s)) &&
-                (ctx.unstable_hit = stop = true)
+                (ctx.unstable_hit = stop = true; _unstable_check_hit!(ctx, s))
             ctx.halt_nonfinite && !all(isfinite, u) && (stop = true)
         end
         stop && LibPETSc.TSSetConvergedReason(pl, ts, LibPETSc.TS_CONVERGED_USER)
@@ -2119,6 +2119,9 @@ function _land_on_max_time!(pl, ts, s, smax)
     LibPETSc.TSSetConvergedReason(pl, ts, LibPETSc.TS_CONVERGED_TIME)
     return nothing
 end
+
+_unstable_check_hit!(ctx, s) = ctx.stuck === nothing &&
+    (ctx.stuck = :instability => "`unstable_check` returned true at t = $(_user_t(ctx.tdir, s))")
 
 # Reduces on every rank after every step, so no early return may skip it.
 function _post_step_collective!(ctx, ts_ptr)
@@ -2159,6 +2162,7 @@ function _post_step_collective!(ctx, ts_ptr)
         threw && ctx.err === nothing && (ctx.err = _remote_error())
         ctx.dt_too_small |= small
         ctx.unstable_hit |= unstable
+        unstable && _unstable_check_hit!(ctx, s)
         (threw || small || unstable || nonfinite) &&
             LibPETSc.TSSetConvergedReason(pl, ts, LibPETSc.TS_CONVERGED_USER)
     catch e
@@ -2458,9 +2462,10 @@ _warn_dense_saveat(verbose) = SciMLLogging.@SciMLMessage(
     _verbosity(verbose), :dense_output_saveat,
 )
 
-function _ends_early(alg, why, verbose)
+# The toggles are DEVerbosity's, as OrdinaryDiffEq's check_error uses them.
+function _ends_early(alg, why, verbose, toggle = :instability)
     SciMLLogging.@SciMLMessage(
-        "`$(_warn_name(alg))` ends here because $why", _verbosity(verbose), :instability,
+        "`$(_warn_name(alg))` ends here because $why", _verbosity(verbose), toggle,
     )
     return nothing
 end
@@ -2842,8 +2847,8 @@ function _check_stage_body!(ctx, ts, t::R, y, accept) where {R}
             # PetscBool is 4 bytes before PETSc 3.24 and 1 after, and PETSc set it true.
             unsafe_store!(Ptr{UInt8}(accept), 0x00)
             ctx.unstable_hit = true
-            ctx.stuck = lost ? _lost_update_message(R, _user_t(ctx.tdir, s)) :
-                "its step fell below the floating point spacing at t = " *
+            ctx.stuck = lost ? :instability => _lost_update_message(R, _user_t(ctx.tdir, s)) :
+                :dt_epsilon => "its step fell below the floating point spacing at t = " *
                 "$(_user_t(ctx.tdir, s))"
             LibPETSc.TSSetConvergedReason(pl, ts, LibPETSc.TS_DIVERGED_STEP_REJECTED)
             return LibPETSc.PetscErrorCode(0)
@@ -2873,7 +2878,7 @@ function _check_stage_body!(ctx, ts, t::R, y, accept) where {R}
         elseif next < h
             return LibPETSc.PetscErrorCode(0)
         end
-        ctx.stuck = "its nonlinear solve failed at every step size tried"
+        ctx.stuck = :instability => "its nonlinear solve failed at every step size tried"
         LibPETSc.TSSetConvergedReason(
             pl, ts, next < h ? LibPETSc.TS_DIVERGED_STEP_REJECTED :
                 LibPETSc.TS_DIVERGED_NONLINEAR_SOLVE,
@@ -7379,7 +7384,17 @@ function _assemble(
     else
         SciMLBase.ReturnCode.Failure
     end
-    ctx.stuck === nothing || _ends_early(alg, ctx.stuck, verbose)
+    t_end = _user_t(h.tdir, tend)
+    if ctx.stuck !== nothing
+        _ends_early(alg, last(ctx.stuck), verbose, first(ctx.stuck))
+    elseif retcode == SciMLBase.ReturnCode.MaxIters
+        _ends_early(alg, "it reached `maxiters` at t = $t_end", verbose, :max_iters)
+    elseif retcode == SciMLBase.ReturnCode.DtLessThanMin
+        _ends_early(
+            alg, "its next step is below `dtmin` = $(ctx.dtmin) at t = $t_end", verbose,
+            :dt_min_unstable,
+        )
+    end
     if h.jac_mat !== nothing && h.ad_calls === nothing && st.nsteps > 0 && ctx.njacs == 0
         @warn "`$(_ts_type(alg))` took $(st.nsteps) steps without ever calling the " *
             "Jacobian this package gave PETSc, so it is not solving implicitly and the " *
@@ -7982,7 +7997,9 @@ function _stalled!(h, alg, t, verbose)
     LibPETSc.TSSetStepNumber(pl, h.ts, LibPETSc.TSGetStepNumber(pl, h.ts) - 1)
     ctx.nreject += 1
     ctx.unstable_hit = true
-    _ends_early(alg, "its step fell below the floating point spacing at t = $t", verbose)
+    _ends_early(
+        alg, "its step fell below the floating point spacing at t = $t", verbose, :dt_epsilon,
+    )
     return nothing
 end
 
@@ -10248,6 +10265,7 @@ function _step_unlocked(integ::PETScIntegrator, outer = nothing)
                 ), ctx,
             )
             ctx.unstable_hit = true
+            _unstable_check_hit!(ctx, integ.tdir * integ.t)
         end
     end
     if !_everywhere(ctx.comm, all(isfinite, integ.u)) || integ.tdir * integ.t >= h.tf - tol ||
