@@ -1783,6 +1783,26 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
                 @test calls[] == length(sol.t) - 1
             end
             @test !SciMLBase.isadaptive(SciMLBase.init(prob, PETScDiffEq.TSImplicit("cn"); dt = 0.1))
+            for sub in ("cn", "beuler", "theta")
+                local glee = PETScDiffEq.TSImplicit(sub, ["-ts_adapt_type", "glee"])
+                for kw in ((;), (; dt = 0.1))
+                    @test_throws "`$sub` has no error estimate for `-ts_adapt_type glee`; use `basic` or `dsp`" begin
+                        SciMLBase.init(prob, glee; kw...)
+                    end
+                end
+                for adaptor in ("basic", "dsp")
+                    local alg = PETScDiffEq.TSImplicit(sub, ["-ts_adapt_type", adaptor])
+                    local errors = map((1.0e-3, 1.0e-5)) do tol
+                        local integ = SciMLBase.init(prob, alg; reltol = tol, abstol = tol)
+                        @test SciMLBase.isadaptive(integ)
+                        local sol = SciMLBase.solve!(integ)
+                        @test sol.retcode == SciMLBase.ReturnCode.Success
+                        @test sol.t[end] == 1
+                        abs(sol.u[end][1] - exp(-1))
+                    end
+                    @test errors[2] < errors[1]
+                end
+            end
         end
 
         @testset "adaptive = true is refused for a method with no error estimate" begin

@@ -25,7 +25,8 @@ for each such set of names. `-options_left` has no effect in `petsc_options`, si
 it from its global options alone. Five options are refused with an `ArgumentError` at `solve`, since they
 work against `tspan` or need a setup call this package does not make: `-ts_init_time` and
 `-ts_max_time` (change `tspan` instead), `-ts_exact_final_time stepover`, and
-`-ts_adapt_type cfl` and `history`.
+`-ts_adapt_type cfl` and `history`. `beuler`, `cn` and `theta` step at a fixed `dt` by
+default and adapt under `-ts_adapt_type basic` or `dsp`; `glee` is refused for them.
 
 Only `TSARKIMEX` treats the two parts of a `SplitODEProblem` differently. The other solvers
 that take an `ODEProblem` take a `SplitODEProblem` as the sum of its parts.

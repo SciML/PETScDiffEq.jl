@@ -7162,8 +7162,16 @@ function _setup_problem(
                 _set_ksp_type!(petsclib, ts, "gmres")
             end
             adapts = _adapts(running)
-            # PETSc's theta types estimate their error under any adaptor but `none`, their default.
-            !fixed && first(split(running)) in ("beuler", "cn", "theta") && (adapts = true)
+            # PETSc's theta types give `basic` and `dsp` an error estimate, though they default to `none`.
+            if !fixed && running in ("beuler", "cn", "theta")
+                adapt_type in ("basic", "dsp") || throw(
+                    ArgumentError(
+                        "`$running` has no error estimate for `-ts_adapt_type $adapt_type`; " *
+                            "use `basic` or `dsp`",
+                    ),
+                )
+                adapts = true
+            end
             # PETSc's adaptors throw after the first step when the method has no estimate;
             # theta's types estimate on their own (#491).
             adapts === false && !fixed &&
