@@ -342,7 +342,7 @@ none, so they step at the `dt` you give and warn if you pass a tolerance.
 
 `"ars122"` needs a `SplitODEProblem`: it has an explicit first stage and is not stiffly
 accurate, so PETSc cannot evaluate its first-stage slope when the whole problem is
-implicit.
+implicit. A mass matrix is taken on a plain `ODEProblem`, not on a `SplitODEProblem`.
 
 `"bpr3"` is refused on a `SplitODEProblem`, where it converges at first order. On a
 plain `ODEProblem` PETSc does not use its explicit tableau, and it keeps order 3.
@@ -6559,7 +6559,13 @@ function _setup_problem(
         )
     end
     if has_mass && is_split
-        throw(ArgumentError("PETScDiffEq does not support a mass matrix on a SplitODEProblem"))
+        throw(
+            ArgumentError(
+                "$(nameof(typeof(alg))) takes no mass matrix on a SplitODEProblem; give the " *
+                    "sum of f1 and f2 as an ODEProblem with the mass matrix, or use TSRosW, " *
+                    "which solves the split problem whole",
+            ),
+        )
     end
     dm = _alg_dm(alg)
     N, looped = comm === nothing ? (length(prob.u0), 0) :
