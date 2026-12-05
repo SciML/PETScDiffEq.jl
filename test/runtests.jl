@@ -678,17 +678,26 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             exit(2)
         f!(du, u, p, t) = (du[1] = -u[1]; nothing)
         prob = SciMLBase.ODEProblem(f!, [1.0], (0.0, 1.0))
+        """
+        rk = """
         SciMLBase.solve(prob, PETScDiffEq.TSRK())
         cb = SciMLBase.ContinuousCallback((u, t, integ) -> u[1] - 0.5, integ -> nothing)
         SciMLBase.solve(prob, PETScDiffEq.TSRK(); callback = cb)
         """
-        trace = tempname()
+        rosw = "SciMLBase.solve(prob, PETScDiffEq.TSRosW())"
         # Coverage turns off the native code in package images.
         flags = `--code-coverage=none --track-allocation=none --pkgimages=yes`
-        cmd = `$(Base.julia_cmd()) $flags --project=$(Base.active_project())
-            --trace-compile=$trace -e $script`
-        @test success(pipeline(cmd; stdout = devnull, stderr = devnull))
-        @test count(l -> occursin("PETScDiffEq.", l), readlines(trace)) < 15
+        function trace_count(solves)
+            return mktempdir() do dir
+                trace = joinpath(dir, "trace")
+                cmd = `$(Base.julia_cmd()) $flags --project=$(Base.active_project())
+                    --trace-compile=$trace -e $(script * solves)`
+                @test success(pipeline(cmd; stdout = devnull, stderr = devnull))
+                return count(l -> occursin("PETScDiffEq.", l), eachline(trace))
+            end
+        end
+        @test trace_count(rk) < 15
+        @test trace_count(rosw) < 20
     end
 
     @testset "precompile workload" begin
@@ -8289,6 +8298,37 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
                 @test plain.u[end] ≈ withjac.u[end] rtol = 1.0e-12
                 @test maximum(abs.(plain.u[end] .- ref) ./ ref) < 0.2
                 @test plain.stats.njacs == withjac.stats.njacs
+            end
+        end
+
+        @testset "f leaves its type out of the solver's where SciMLBase wraps it" begin
+            f!(du, u, p, t) = (du .= .-u .^ 2; nothing)
+            ctx(f, u0 = [1.0, 2.0], T = Float64; kw...) = SciMLBase.init(
+                SciMLBase.ODEProblem(f, u0, (T(0), T(1))), PETScDiffEq.TSRosW(; kw...);
+                dt = T(0.1),
+            ).h.ctx
+            wraps(c) = nameof(typeof(c.jac!)) === :FunctionWrapper
+            @test typeof(ctx(f!)) === typeof(ctx(decay!))
+            @test wraps(ctx(f!))
+            full(S) = SciMLBase.ODEFunction{true, S}(f!)
+            proto = SciMLBase.ODEFunction(f!; jac_prototype = sparse([1, 2], [1, 2], ones(2)))
+            given = SciMLBase.ODEFunction(decay!; jac = (J, u, p, t) -> (J .= -I(2); nothing))
+            for c in (
+                    ctx(full(SciMLBase.NoSpecialize)), ctx(full(SciMLBase.FullSpecialize)),
+                    ctx(proto), ctx(given), ctx(f!, Float32[1, 2], Float32),
+                    ctx(f!, ComplexF64[1, 2]), ctx(f!, [1.0 2.0]), ctx(f!, [1.0, 2.0], Float32),
+                    ctx(f!, view([1.0, 2.0], 1:2)), ctx(f!; autodiff = fd),
+                )
+                @test !wraps(c)
+            end
+            # Wrapped or not, the solves are the same, forwards and reversed.
+            for tspan in ((0.0, 1.0), (1.0, 0.5)),
+                    alg in (PETScDiffEq.TSRosW(), PETScDiffEq.TSImplicit("bdf"))
+                a, b = (
+                    SciMLBase.solve(SciMLBase.ODEProblem(f, [1.0, 0.5], tspan), alg)
+                        for f in (f!, full(SciMLBase.FullSpecialize))
+                )
+                @test a.t == b.t && a.u == b.u && a.stats.njacs == b.stats.njacs > 0
             end
         end
 
