@@ -14,6 +14,11 @@ using Test
 
 RecipesBase.is_key_supported(::Symbol) = true
 
+mutable struct ScaledResidual
+    k::Float64
+end
+(c::ScaledResidual)(r, du, u, p, t) = (r .= du .+ c.k .* u; nothing)
+
 decay!(du, u, p, t) = (
     @inbounds for i in eachindex(du)
         du[i] = -u[i]
@@ -685,6 +690,21 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
         SciMLBase.solve(prob, PETScDiffEq.TSRK(); callback = cb)
         """
         rosw = "SciMLBase.solve(prob, PETScDiffEq.TSRosW())"
+        dae = """
+        g!(r, du, u, p, t) = (r .= du .+ u; nothing)
+        for p in (SciMLBase.NullParameters(), [1.0])
+            dae = SciMLBase.DAEProblem(
+                g!, [-1.0], [1.0], (0.0, 1.0), p; differential_vars = [true],
+            )
+            SciMLBase.solve(dae, PETScDiffEq.TSDAE())
+        end
+        """
+        oop = """
+        for p in (SciMLBase.NullParameters(), [1.0])
+            oop = SciMLBase.ODEProblem((u, p, t) -> -u, [1.0], (0.0, 1.0), p)
+            SciMLBase.solve(oop, PETScDiffEq.TSRK())
+        end
+        """
         # Coverage turns off the native code in package images.
         flags = `--code-coverage=none --track-allocation=none --pkgimages=yes`
         function trace_count(solves)
@@ -698,6 +718,8 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
         end
         @test trace_count(rk) < 15
         @test trace_count(rosw) < 20
+        @test trace_count(dae) < 30
+        @test trace_count(oop) < 15
     end
 
     @testset "precompile workload" begin
@@ -3230,6 +3252,72 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
                     @test abs(sol.u[end][2] - exp(-1)) < tol
                 end
             end
+        end
+
+        @testset "the residual leaves its type out of the solver's" begin
+            g!(r, du, u, p, t) = (r .= du .+ p[1] .* u; nothing)
+            h!(r, du, u, p, t) = (r .= du .+ 2 .* p[1] .* u; nothing)
+            problem(f; tspan = tspan) = SciMLBase.DAEProblem(f, -u0, u0, tspan, [1.0])
+            alg = PETScDiffEq.TSDAE()
+            # `solve` runs this problem, which nothing outside the solver sees.
+            fixed(prob) = PETScDiffEq._with_fixed_f(prob, alg)
+            ctx(f; kw...) = SciMLBase.init(
+                fixed(problem(f; kw...)), alg; initializealg = SciMLBase.NoInit(),
+            ).h.ctx
+            @test typeof(ctx(g!)) === typeof(ctx(h!))
+            @test nameof(typeof(ctx(g!).jac!)) === :FunctionWrapper
+            full(S) = SciMLBase.DAEFunction{true, S}(g!)
+            for S in (SciMLBase.NoSpecialize, SciMLBase.FullSpecialize)
+                @test ctx(full(S)).f! === g!
+            end
+            @test ctx(g!; tspan = (0.0f0, 1.0f0)).f! === g!
+            for span in ((0.0, 1.0), (1.0, 0.5))
+                a, b = (
+                    SciMLBase.solve(problem(f; tspan = span), alg)
+                        for f in (g!, full(SciMLBase.FullSpecialize))
+                )
+                @test a.t == b.t && a.u == b.u
+                @test a.stats.nf == b.stats.nf && a.stats.njacs == b.stats.njacs > 0
+            end
+            # A view would be converted to a copy, whose values the solver would never see.
+            @test_throws TypeError ctx(g!).f!(view(zeros(2), :), u0, u0, [1.0], 0.0)
+            # Everything the caller can reach holds the residual as it was given.
+            c = ScaledResidual(1.0)
+            seen = Any[]
+            see(x) = (push!(seen, x.f.f.k); nothing)
+            given = problem(c)
+            sol = SciMLBase.solve(given, alg)
+            see(sol.prob)
+            @test sol.prob.f === given.f
+            integ = SciMLBase.init(given, alg)
+            see(integ)
+            @test integ.f === integ.sol.prob.f
+            see(SciMLBase.solve!(integ).prob)
+            cb = SciMLBase.DiscreteCallback(
+                (u, t, i) -> true, see; initialize = (c, u, t, i) -> see(i),
+                finalize = (c, u, t, i) -> see(i), save_positions = (false, false),
+            )
+            n = length(seen)
+            see(SciMLBase.solve(given, alg; callback = cb, initializealg = SciMLBase.NoInit()).prob)
+            @test length(seen) > n + 3
+            data = SciMLBase.OverrideInitData(
+                SciMLBase.NonlinearProblem((z, x, q) -> (z .= x .- 1; nothing), [0.0]),
+                (iprob, valp) -> see(valp), z -> [1.0, 1.0],
+                (valp, z) -> (see(valp); [z.u[1]]),
+            )
+            n = length(seen)
+            hooked = SciMLBase.DAEFunction(c; initialization_data = data)
+            see(SciMLBase.solve(problem(hooked), alg).prob)
+            @test length(seen) >= n + 3
+            @test all(==(1.0), seen)
+            remade = SciMLBase.solve(SciMLBase.remake(sol.prob; p = (1.0, "a")), alg)
+            @test remade.t == sol.t && remade.u == sol.u
+            @test SciMLBase.solve(deepcopy(sol.prob), alg).u == sol.u
+            # `reusing` tells two residuals of one wrapper type apart.
+            reused = PETScDiffEq.reusing() do
+                [SciMLBase.solve(problem(f), alg; initializealg = SciMLBase.NoInit()).u for f in (g!, h!, g!)]
+            end
+            @test reused[1] == reused[3] != reused[2]
         end
 
         @testset "the analytic Jacobian reaches PETSc" begin
@@ -8330,6 +8418,63 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
                 )
                 @test a.t == b.t && a.u == b.u && a.stats.njacs == b.stats.njacs > 0
             end
+        end
+
+        @testset "an out-of-place f leaves its type out of the solver's too" begin
+            f(u, p, t) = -p[1] .* u
+            g(u, p, t) = -2 .* p[1] .* u
+            problem(f, span = (0.0, 1.0)) = SciMLBase.ODEProblem(f, [1.0, 0.5], span, [1.0])
+            full(S) = SciMLBase.ODEFunction{false, S}(f)
+            for alg in (PETScDiffEq.TSRK(), PETScDiffEq.TSRosW())
+                fixed(prob) = PETScDiffEq._with_fixed_f(prob, alg)
+                ctx(args...) = SciMLBase.init(fixed(problem(args...)), alg).h.ctx
+                @test typeof(ctx(f)) === typeof(ctx(g))
+                for c in (
+                        ctx(full(SciMLBase.NoSpecialize)), ctx(full(SciMLBase.FullSpecialize)),
+                        ctx(f, (0.0f0, 1.0f0)),
+                    )
+                    @test !(c.f! isa PETScDiffEq.FixedF)
+                end
+                for span in ((0.0, 1.0), (1.0, 0.5))
+                    a, b = (
+                        SciMLBase.solve(problem(h, span), alg)
+                            for h in (f, full(SciMLBase.FullSpecialize))
+                    )
+                    @test a.t == b.t && a.u == b.u && a.stats.nf == b.stats.nf
+                end
+                reused = PETScDiffEq.reusing() do
+                    [SciMLBase.solve(problem(h), alg).u for h in (f, g, f)]
+                end
+                @test reused[1] == reused[3] != reused[2]
+            end
+            # `solve` gives the caller's `f` back.
+            alg = PETScDiffEq.TSRK()
+            given = problem(f)
+            sol = SciMLBase.solve(given, alg)
+            @test sol.prob.f === given.f
+            integ = SciMLBase.init(given, alg)
+            @test integ.f.f === f && SciMLBase.solve!(integ).prob.f.f === f
+            seen = Ref{Any}(nothing)
+            cb = SciMLBase.DiscreteCallback((u, t, i) -> true, i -> (seen[] = i.f.f; nothing))
+            SciMLBase.solve(given, alg; callback = cb)
+            @test seen[] === f
+            remade = SciMLBase.solve(SciMLBase.remake(sol.prob; p = (1.0, "a")), alg)
+            @test remade.t == sol.t && remade.u == sol.u
+            @test SciMLBase.solve(deepcopy(sol.prob), alg).u == sol.u
+            @test_throws "returned 1-element Vector" SciMLBase.solve(
+                problem((u, p, t) -> [1.0]), alg,
+            )
+            # Initialization hooks are handed the caller's `f` too.
+            hooked = Any[]
+            see(valp) = (push!(hooked, valp.f.f); nothing)
+            data = SciMLBase.OverrideInitData(
+                SciMLBase.NonlinearProblem((z, x, q) -> (z .= x .- 1; nothing), [0.0]),
+                (iprob, valp) -> see(valp), z -> [1.0, 0.5],
+                (valp, z) -> (see(valp); [z.u[1]]),
+            )
+            h = SciMLBase.ODEFunction{false}(f; initialization_data = data)
+            @test SciMLBase.solve(problem(h), alg).u == sol.u
+            @test length(hooked) >= 2 && all(g -> g === f, hooked)
         end
 
         @testset "a sparse prototype is coloured" begin

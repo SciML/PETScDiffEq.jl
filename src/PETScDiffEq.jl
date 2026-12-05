@@ -4067,14 +4067,59 @@ function _pattern_union(P1, P2)
     return sparse(rows, cols, ones(length(rows)), size(P1)...)
 end
 
-# An AutoSpecialize ODEFunction, a Vector{Float64} state and a Float64 time span.
+# An AutoSpecialize ODEFunction or DAEFunction, a Vector{Float64} state and a Float64 time span.
 _wraps_functions(prob) =
     prob.u0 isa Vector{Float64} && prob.tspan isa Tuple{Float64, Float64} &&
-    prob.f isa (SciMLBase.ODEFunction{IIP, SciMLBase.AutoSpecialize} where {IIP})
+    prob.f isa Union{
+        SciMLBase.ODEFunction{IIP, SciMLBase.AutoSpecialize} where {IIP},
+        SciMLBase.DAEFunction{IIP, SciMLBase.AutoSpecialize} where {IIP},
+    }
 
 _wrapped_jac(j, ::P) where {P} = FunctionWrappers.FunctionWrapper{
     Nothing, Tuple{Matrix{Float64}, Vector{Float64}, P, Float64},
 }(j)
+_wrapped_dae_jac(j, ::P) where {P} = FunctionWrappers.FunctionWrapper{
+    Nothing, Tuple{Matrix{Float64}, Vector{Float64}, Vector{Float64}, P, Float64, Float64},
+}(j)
+
+# A user's `f` behind one signature, which keeps its type out of the solver's. Only a solve
+# that hands its problem to no user code holds one. The assertion stops `fw` from converting
+# an argument, which would write to a copy.
+struct FixedF{A <: Tuple}
+    fw::FunctionWrappers.FunctionWrapper{Nothing, A}
+    f::Any
+end
+
+(w::FixedF{A})(args...) where {A} = w.fw((args::A)...)
+SciMLBase.unwrapped_f(w::FixedF) = SciMLBase.unwrapped_f(w.f)
+
+_fixed_f(prob) = nothing
+function _fixed_f(prob::SciMLBase.DAEProblem)
+    SciMLBase.isinplace(prob) || return nothing
+    V, f = Vector{Float64}, prob.f.f
+    return FixedF{Tuple{V, V, V, typeof(prob.p), Float64}}(f, f)
+end
+
+# The solver calls an out-of-place `f` in place, as any other.
+function _fixed_f(prob::SciMLBase.ODEProblem)
+    SciMLBase.isinplace(prob) && return nothing
+    V, f = Vector{Float64}, prob.f.f
+    return FixedF{Tuple{V, V, typeof(prob.p), Float64}}(_as_inplace(f, false), f)
+end
+_as_inplace(w::FixedF, iip::Bool) = w
+
+# Integrators and initialization hooks are handed the problem, so those solves keep it.
+function _with_fixed_f(prob, alg; kwargs...)
+    _wraps_functions(prob) && !_distributed(alg) && _alg_dm(alg) === nothing &&
+        !(prob.f.f isa SciMLOperators.AbstractSciMLOperator) &&
+        !SciMLBase.has_initialization_data(prob.f) &&
+        !_solves_by_integrator(prob, alg; kwargs...) || return prob
+    w = _fixed_f(prob)
+    w === nothing && return prob
+    # Without the barrier the solve is inferred again for what `remake` infers to.
+    set = Base.inferencebarrier(ConstructionBase.setproperties)
+    return set(prob, (; f = SciMLBase.remake(prob.f; f = w)))
+end
 
 # PETSc only steps forward, so a reversed span runs in s = -t: dv/ds = -f(v, p, -s)
 # and G(t, u, u') becomes G(-s, v, -dv/ds). `dv` is negated in place and restored.
@@ -6742,7 +6787,7 @@ function _setup_problem(
     # Wrapped last, for the `p` the context holds, which initialization may change the type of.
     if builds_jac && comm === nothing && dm === nothing && _wraps_functions(prob) &&
             !(prob.f.jac_prototype isa SparseMatrixCSC)
-        jac_fn = _wrapped_jac(jac_fn, p)
+        jac_fn = is_dae ? _wrapped_dae_jac(jac_fn, p) : _wrapped_jac(jac_fn, p)
     end
     jac_prototype = has_jac ? prob.f.jac_prototype : nothing
     uses_sparse_jac = jac_prototype isa SparseMatrixCSC
@@ -7900,18 +7945,24 @@ function _drop_kept!()
     return nothing
 end
 
+# MPRK and basicsymplectic miss tf, Float32 landing refuses short steps,
+# isoutofdomain retries steps, and the integrator ends a zero span without a step.
+function _solves_by_integrator(
+        prob, alg; callback = nothing, tstops = (), d_discontinuities = (),
+        isoutofdomain = nothing, kwargs...,
+    )
+    R = first(_eltypes(prob))
+    return !_no_callback(callback) || _late(tstops) || !isempty(tstops) ||
+        !isempty(d_discontinuities) || alg isa Union{TSMPRK, TSBasicSymplectic} ||
+        isoutofdomain !== nothing || R === Float32 ||
+        R(prob.tspan[1]) == R(prob.tspan[2])
+end
+
 function _solve_unlocked(
         prob::SupportedProblem, alg::AnyPETScTS;
         callback = nothing, tstops = (), d_discontinuities = (), kwargs...,
     )
-    R = first(_eltypes(prob))
-    # MPRK and basicsymplectic miss tf, Float32 landing refuses short steps,
-    # isoutofdomain retries steps, and the integrator ends a zero span without a step.
-    if !_no_callback(callback) || _late(tstops) || !isempty(tstops) ||
-            !isempty(d_discontinuities) ||
-            alg isa Union{TSMPRK, TSBasicSymplectic} ||
-            get(kwargs, :isoutofdomain, nothing) !== nothing ||
-            R === Float32 || R(prob.tspan[1]) == R(prob.tspan[2])
+    if _solves_by_integrator(prob, alg; callback, tstops, d_discontinuities, kwargs...)
         integ = _init_unlocked(
             prob, alg; callback = callback, tstops = tstops,
             d_discontinuities = d_discontinuities, kwargs...,
@@ -8114,7 +8165,11 @@ _refuse_discrete(prob) = prob isa SciMLBase.AbstractDiscreteProblem && throw(
 
 function SciMLBase.__solve(prob::SupportedProblem, alg::AnyPETScTS; kwargs...)
     _refuse_discrete(prob)
-    return _locked(() -> _solve_unlocked(prob, alg; kwargs...))
+    fixed = _with_fixed_f(prob, alg; kwargs...)
+    sol = _locked(() -> _solve_unlocked(fixed, alg; kwargs...))
+    # The solution is the caller's, and so is the problem it saves.
+    return fixed === prob ? sol :
+        Base.inferencebarrier(ConstructionBase.setproperties)(sol, (; prob))
 end
 
 SciMLBase.__solve(
