@@ -7035,6 +7035,19 @@ function _setup_problem(
             forced = force_dtmin && dtmin !== nothing && dtmin != 0
             forced &&
                 append!(effective_options, ["-ts_adapt_dt_min", _option(abs(R(dtmin)))])
+            # PETSc's adaptor keeps steps in [1e-20, 1e20] and takes any step at the floor
+            # whatever its error, so a span far from those scales moves the bounds with it.
+            span = abs(R(tf) - R(t0))
+            capped = dtmax !== nothing && !isinf(dtmax)
+            # PETSc 3.22's adaptor refuses a floor below its own as a bad hmax.
+            if !forced && isfinite(span) && _petsc_version(petsclib) >= v"3.25"
+                floor = min(R(1.0e-20), span * eps(R))
+                capped && (floor = min(floor, abs(R(dtmax)) / 2))
+                0 < floor < R(1.0e-20) &&
+                    append!(effective_options, ["-ts_adapt_dt_min", _option(floor)])
+            end
+            isfinite(span) && span > R(1.0e20) && !capped &&
+                append!(effective_options, ["-ts_adapt_dt_max", _option(span)])
             (dtmax === nothing || isinf(dtmax)) || append!(
                 effective_options,
                 [
