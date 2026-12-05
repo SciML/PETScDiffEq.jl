@@ -48,27 +48,42 @@ jobs:
             os: ubuntu-latest
             arch: x86
             group: All
-            part: 1/5
+            part: 1/8
           - version: '1.10'
             os: ubuntu-latest
             arch: x86
             group: All
-            part: 2/5
+            part: 2/8
           - version: '1.10'
             os: ubuntu-latest
             arch: x86
             group: All
-            part: 3/5
+            part: 3/8
           - version: '1.10'
             os: ubuntu-latest
             arch: x86
             group: All
-            part: 4/5
+            part: 4/8
           - version: '1.10'
             os: ubuntu-latest
             arch: x86
             group: All
-            part: 5/5
+            part: 5/8
+          - version: '1.10'
+            os: ubuntu-latest
+            arch: x86
+            group: All
+            part: 6/8
+          - version: '1.10'
+            os: ubuntu-latest
+            arch: x86
+            group: All
+            part: 7/8
+          - version: '1.10'
+            os: ubuntu-latest
+            arch: x86
+            group: All
+            part: 8/8
           # PETScAdjoint alone, as beside the other large testsets it outgrew 4 GiB (#516).
           - version: '1.10'
             os: ubuntu-latest
