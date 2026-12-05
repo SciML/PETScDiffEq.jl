@@ -2945,6 +2945,12 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
         single = SciMLBase.ODEProblem(decay!, Float32[1], (0.0f0, 1.0f0))
         PETScDiffEq._SINGLE_BUILDS &&
             @test_throws why SciMLBase.solve(single, glle; dt = 0.1f0, adaptive = false)
+        # glle's controller weighs its error with its own tolerances.
+        local ignored = (:warn, r"^`glle` picks its steps with its own controller and tolerances")
+        local loose = @test_logs ignored SciMLBase.solve(prob, glle; dt = 0.01, reltol = 1.0e-9)
+        @test loose.t == SciMLBase.solve(prob, glle; dt = 0.01).t
+        local own = PETScDiffEq.TSGeneric("glle", ["-ts_gl_rtol", "1e-9", "-ts_gl_atol", "1e-9"])
+        @test length(SciMLBase.solve(prob, own; dt = 0.01).t) > length(loose.t)
         # glle's own controller divides by the state's length, so an empty state steps at dt.
         empty = SciMLBase.ODEProblem((du, u, p, t) -> nothing, Float64[], (0.0, 1.0))
         @test SciMLBase.solve(empty, glle; dt = 0.1).retcode == SciMLBase.ReturnCode.Success
