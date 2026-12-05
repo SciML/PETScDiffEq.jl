@@ -343,7 +343,7 @@ none, so they step at the `dt` you give and warn if you pass a tolerance.
 
 `"ars122"` needs a `SplitODEProblem`: it has an explicit first stage and is not stiffly
 accurate, so PETSc cannot evaluate its first-stage slope when the whole problem is
-implicit.
+implicit. A mass matrix is taken on a plain `ODEProblem`, not on a `SplitODEProblem`.
 
 `"bpr3"` is refused on a `SplitODEProblem`, where it converges at first order. On a
 plain `ODEProblem` PETSc does not use its explicit tableau, and it keeps order 3.
@@ -6569,7 +6569,13 @@ function _setup_problem(
         )
     end
     if has_mass && is_split
-        throw(ArgumentError("PETScDiffEq does not support a mass matrix on a SplitODEProblem"))
+        throw(
+            ArgumentError(
+                "$(nameof(typeof(alg))) takes no mass matrix on a SplitODEProblem; give the " *
+                    "sum of f1 and f2 as an ODEProblem with the mass matrix, or use TSRosW, " *
+                    "which solves the split problem whole",
+            ),
+        )
     end
     dm = _alg_dm(alg)
     N, looped = comm === nothing ? (length(prob.u0), 0) :
@@ -7050,6 +7056,19 @@ function _setup_problem(
             forced = force_dtmin && dtmin !== nothing && dtmin != 0
             forced &&
                 append!(effective_options, ["-ts_adapt_dt_min", _option(abs(R(dtmin)))])
+            # PETSc's adaptor keeps steps in [1e-20, 1e20] and takes any step at the floor
+            # whatever its error, so a span far from those scales moves the bounds with it.
+            span = abs(R(tf) - R(t0))
+            capped = dtmax !== nothing && !isinf(dtmax)
+            # PETSc 3.22's adaptor refuses a floor below its own as a bad hmax.
+            if !forced && isfinite(span) && _petsc_version(petsclib) >= v"3.25"
+                floor = min(R(1.0e-20), span * eps(R))
+                capped && (floor = min(floor, abs(R(dtmax)) / 2))
+                0 < floor < R(1.0e-20) &&
+                    append!(effective_options, ["-ts_adapt_dt_min", _option(floor)])
+            end
+            isfinite(span) && span > R(1.0e20) && !capped &&
+                append!(effective_options, ["-ts_adapt_dt_max", _option(span)])
             (dtmax === nothing || isinf(dtmax)) || append!(
                 effective_options,
                 [
@@ -9726,9 +9745,9 @@ function _reuse!(
         ctx.nfail = -fails
         ctx.nits = -Int(LibPETSc.TSGetSNESIterations(pl, ts))
     end
+    # The context comes back as the first solve's setup left it, its estimate's calls counted.
     ctx.nf += calls[1] - a.est_calls[1]
     ctx.nf2 += calls[2] - a.est_calls[2]
-    a.est_calls .= calls
     ctx.p = p
     copyto!(ctx.u, u0)
     copyto!(ctx.end_u, u0)

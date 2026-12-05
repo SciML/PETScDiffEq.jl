@@ -4617,6 +4617,16 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
         end
         @test all(same(s, SciMLBase.solve(SciMLBase.remake(lv; p = p), rk)) for (s, p) in zip(sols, ps))
         @test isempty(P.KEPT_HANDLES) && P.REUSERS[] == 0
+        # Each solve's f calls are its own, whatever an earlier first-step estimate cost.
+        local rate = SciMLBase.ODEProblem((du, u, p, t) -> (du[1] = p; nothing), [1.0], (0.0, 1.0), 1.0)
+        local nfs(qs) = [
+            SciMLBase.solve(
+                SciMLBase.remake(rate; p = q), P.TSRK("5dp"); dense = false, save_everystep = false,
+            ).stats.nf for q in qs
+        ]
+        for qs in ((1.0, 1.0e14, 1.0, 1.0), (1.0e14, 1.0, 1.0))
+            @test P.reusing(() -> nfs(qs)) == nfs(qs)
+        end
         @test_throws ErrorException P.reusing() do
             SciMLBase.solve(lv, rk)
             @test length(P.KEPT_HANDLES) == 1
@@ -8238,6 +8248,19 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             dm_both, TSImplicit("bdf"; dm = da); tol...,
         )
         PETScDiffEq.PETScCompat.destroy!(da)
+        # The sum takes a mass matrix; TSARKIMEX, which keeps the parts apart, does not.
+        local massed = SciMLBase.SplitODEProblem(
+            SciMLBase.SplitFunction(
+                (du, u, p, t) -> (du[1] = -u[2]; du[2] = 0.0; nothing),
+                (du, u, p, t) -> (du[1] = 0.0; du[2] = u[1]; nothing);
+                mass_matrix = Diagonal([2.0, 2.0]),
+            ),
+            [1.0, 0.0], (0.0, 1.0),
+        )
+        @test SciMLBase.solve(massed, TSRosW()).retcode == SciMLBase.ReturnCode.Success
+        @test_throws "TSARKIMEX takes no mass matrix on a SplitODEProblem" SciMLBase.solve(
+            massed, TSARKIMEX(),
+        )
     end
 
     @testset "without a jac the Jacobian is differentiated, as OrdinaryDiffEq does" begin
@@ -11194,6 +11217,22 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
         @test maximum(diff(free.t)) > 0.1
         @test maximum(diff(capped.t)) <= 0.1 + 1.0e-10
         @test capped.stats.naccept > free.stats.naccept
+        # PETSc's step bounds, 1e-20 and 1e20, follow a span far from them; PETSc 3.22's
+        # adaptor takes no floor below its own, so short spans move it from 3.25 on.
+        new_floor = PETScDiffEq._petsc_version(PETScDiffEq._petsclib(Float64)) >= v"3.25"
+        rate!(du, u, k, t) = (du .= -k .* u; nothing)
+        for (k, T) in (new_floor ? ((1.0e23, 1.0e-22), (1.0e-30, 1.0e30)) : ((1.0e-30, 1.0e30),)),
+                alg in (PETScDiffEq.TSRK("5dp"), PETScDiffEq.TSRosW())
+            sol = SciMLBase.solve(SciMLBase.ODEProblem(rate!, [1.0], (0.0, T), k), alg)
+            @test sol.retcode == SciMLBase.ReturnCode.Success
+            @test sol.u[end][1] ≈ exp(-k * T) rtol = 1.0e-2
+        end
+        if new_floor
+            tiny = SciMLBase.ODEProblem(rate!, [1.0], (0.0, 1.0e-18), 1.0e18)
+            sol = SciMLBase.solve(tiny, alg; dtmax = 1.0e-21)
+            @test sol.retcode == SciMLBase.ReturnCode.Success
+            @test maximum(diff(sol.t)) <= 1.0e-21 * (1 + 1.0e-10)
+        end
     end
 
     @testset "dtmax bounds a step PETSc is handed, as OrdinaryDiffEq's does" begin
