@@ -4608,6 +4608,16 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
         end
         @test all(same(s, SciMLBase.solve(SciMLBase.remake(lv; p = p), rk)) for (s, p) in zip(sols, ps))
         @test isempty(P.KEPT_HANDLES) && P.REUSERS[] == 0
+        # Each solve's f calls are its own, whatever an earlier first-step estimate cost.
+        local rate = SciMLBase.ODEProblem((du, u, p, t) -> (du[1] = p; nothing), [1.0], (0.0, 1.0), 1.0)
+        local nfs(qs) = [
+            SciMLBase.solve(
+                SciMLBase.remake(rate; p = q), P.TSRK("5dp"); dense = false, save_everystep = false,
+            ).stats.nf for q in qs
+        ]
+        for qs in ((1.0, 1.0e14, 1.0, 1.0), (1.0e14, 1.0, 1.0))
+            @test P.reusing(() -> nfs(qs)) == nfs(qs)
+        end
         @test_throws ErrorException P.reusing() do
             SciMLBase.solve(lv, rk)
             @test length(P.KEPT_HANDLES) == 1

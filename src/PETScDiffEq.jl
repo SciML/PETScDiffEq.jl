@@ -9730,9 +9730,9 @@ function _reuse!(
         ctx.nfail = -fails
         ctx.nits = -Int(LibPETSc.TSGetSNESIterations(pl, ts))
     end
+    # The context comes back as the first solve's setup left it, its estimate's calls counted.
     ctx.nf += calls[1] - a.est_calls[1]
     ctx.nf2 += calls[2] - a.est_calls[2]
-    a.est_calls .= calls
     ctx.p = p
     copyto!(ctx.u, u0)
     copyto!(ctx.end_u, u0)
