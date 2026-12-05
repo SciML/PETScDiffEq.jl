@@ -9909,6 +9909,30 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             @test noend.t ≈ [0.0]
         end
 
+        @testset "save_end = false keeps a callback's saves at tf, as OrdinaryDiffEq does" begin
+            local rk = PETScDiffEq.TSRK("5dp")
+            local still = SciMLBase.ODEProblem((du, u, p, t) -> (du .= 0; nothing), [0.0], (0.0, 1.0))
+            # Tsit5's saves at tf for each callback, and the state saved there.
+            for (affect!, positions, at_tf) in (
+                        (i -> (i.u[1] = 1.0), (true, true), [0.0, 1.0]),
+                        (i -> nothing, (true, true), [0.0, 0.0]),
+                        (i -> (i.u[1] = 1.0), (false, true), [1.0]),
+                        (i -> (i.u[1] = 1.0), (true, false), [0.0]),
+                    ), adaptive in (false, true)
+                local at_end = SciMLBase.DiscreteCallback(
+                    (u, t, i) -> t == 1.0, affect!; save_positions = positions,
+                )
+                local stepping = adaptive ? (; tstops = [1.0]) : (; dt = 0.25, adaptive)
+                local sol = SciMLBase.solve(
+                    still, rk; stepping..., callback = at_end, save_end = false,
+                )
+                @test first.(sol.u[sol.t .== 1.0]) == at_tf
+                @test count(sol.t .< 1.0) == count(
+                    SciMLBase.solve(still, rk; stepping..., save_end = false).t .< 1.0,
+                )
+            end
+        end
+
         @testset "save_start = false keeps a callback's save at t0" begin
             dose() = DiffEqCallbacks.PeriodicCallback(
                 i -> (i.u[1] += 1.0), 0.5; initial_affect = true,
