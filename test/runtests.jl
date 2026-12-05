@@ -91,19 +91,27 @@ GROUP in ("All", "Core", "MPI") ||
 is_mpi(s) = Meta.isexpr(s, :macrocall) && s.args[1] === Symbol("@testset") && s.args[3] == "MPI"
 
 # TEST_PART=k/n runs every n-th top-level testset from the k-th on, so n processes cover the file.
+# TEST_ALONE names top-level testsets, comma-separated, that the k/n parts leave out and
+# TEST_PART=alone runs by themselves, so a large one gets a process of its own.
+const ALONE = split(get(ENV, "TEST_ALONE", ""), ','; keepempty = false)
 const PART = let part = get(ENV, "TEST_PART", "")
-    isempty(part) ? (1, 1) : Tuple(parse.(Int, split(part, '/')))
+    isempty(part) ? (1, 1) : part == "alone" ? (0, 0) : Tuple(parse.(Int, split(part, '/')))
 end
-length(PART) == 2 && 1 <= PART[1] <= PART[2] ||
-    error("TEST_PART is k/n with 1 <= k <= n, not $(ENV["TEST_PART"])")
+PART == (0, 0) ? !isempty(ALONE) || error("TEST_PART=alone needs TEST_ALONE") :
+    length(PART) == 2 && 1 <= PART[1] <= PART[2] ||
+    error("TEST_PART is k/n with 1 <= k <= n, or alone, not $(ENV["TEST_PART"])")
 is_testset(s) = Meta.isexpr(s, :&&) ? is_testset(s.args[end]) :
     Meta.isexpr(s, :macrocall) && s.args[1] === Symbol("@testset")
+testset_name(s) = Meta.isexpr(s, :&&) ? testset_name(s.args[end]) : s.args[3]
+is_alone(s) = testset_name(s) in ALONE
 
 # Julia compiles a block as one thunk before running any of it, so each testset stands alone.
 macro each_toplevel(ts, block)
     stmts = filter(s -> GROUP == "All" || (GROUP == "MPI") == is_mpi(s), block.args)
     tests = findall(is_testset, stmts)
-    deleteat!(stmts, setdiff(tests, tests[PART[1]:PART[2]:end]))
+    shared = filter(i -> !is_alone(stmts[i]), tests)
+    keep = PART == (0, 0) ? setdiff(tests, shared) : shared[PART[1]:PART[2]:end]
+    deleteat!(stmts, setdiff(tests, keep))
     isdefined(Test, :push_testset) &&
         return esc(Expr(:toplevel, :(Test.push_testset($ts)), stmts..., :(Test.pop_testset())))
     wrap(s) = Meta.isexpr(s, :macrocall) && s.args[1] === Symbol("@testset") ? :(Test.@with_testset $ts $s) : s
@@ -1905,6 +1913,12 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             prob, PETScDiffEq.TSRK("5dp"); dt = 0.01, adaptive = false,
         )
         @test explicit.stats.nnonliniter == 0
+        # A Rosenbrock-W method runs no Newton iteration, as OrdinaryDiffEq's Rosenbrock ones.
+        for alg in (PETScDiffEq.TSRosW("ra34pw2"), PETScDiffEq.TSGeneric("rosw"))
+            rosw = SciMLBase.solve(prob, alg; dt = 0.25, adaptive = false, dense = false)
+            @test rosw.stats.nnonliniter == 0
+            @test rosw.stats.nsolve > 0
+        end
     end
 
     @testset "maxiters that no PetscInt can hold" begin
@@ -2820,6 +2834,15 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
         single = SciMLBase.ODEProblem(decay!, Float32[1], (0.0f0, 1.0f0))
         PETScDiffEq._SINGLE_BUILDS &&
             @test_throws why SciMLBase.solve(single, glle; dt = 0.1f0, adaptive = false)
+        # glle's own controller divides by the state's length, so an empty state steps at dt.
+        empty = SciMLBase.ODEProblem((du, u, p, t) -> nothing, Float64[], (0.0, 1.0))
+        @test SciMLBase.solve(empty, glle; dt = 0.1).retcode == SciMLBase.ReturnCode.Success
+        empty_dae = SciMLBase.DAEProblem(
+            (r, du, u, p, t) -> nothing, Float64[], Float64[], (0.0, 1.0);
+            differential_vars = Bool[],
+        )
+        @test SciMLBase.solve(empty_dae, PETScDiffEq.TSDAE("glle"); dt = 0.1).retcode ==
+            SciMLBase.ReturnCode.Success
     end
 
     @testset "glee refuses to go on from a state it did not step to" begin
@@ -5339,6 +5362,19 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
                 )
             end
         end
+
+        @testset "a step proposed in a fixed-step solve holds past a tstop, as in OrdinaryDiffEq" begin
+            local ramp = SciMLBase.ODEProblem((du, u, p, t) -> (du .= 1; nothing), [0.0], (0.0, 1.0))
+            local shorten = SciMLBase.DiscreteCallback(
+                (u, t, i) -> t == 0.25, i -> SciMLBase.set_proposed_dt!(i, 1 / 32),
+            )
+            local run(alg) = SciMLBase.solve(
+                ramp, alg; dt = 1 / 8, adaptive = false, tstops = [0.25, 0.5], callback = shorten,
+            )
+            for alg in (PETScDiffEq.TSRK(), PETScDiffEq.TSRK("4"))
+                @test run(alg).t == run(Tsit5()).t
+            end
+        end
     end
 
     # Parameters `[d, e, k]`: `d` is timeseries partition 1 and `e` is partition 2.
@@ -7829,6 +7865,19 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             sol = SciMLBase.solve!(integ)
             @test 0.4 in sol.t
             @test !(0.25 in sol.t)
+        end
+
+        @testset "a tstop a few ulps past another is landed on too, as in OrdinaryDiffEq" begin
+            local a, b = 0.5, 0.5 + 16eps(0.5)
+            local still = SciMLBase.ODEProblem((du, u, p, t) -> (du .= 0; nothing), [0.0], (0.0, 1.0))
+            local set = SciMLBase.DiscreteCallback((u, t, i) -> t == b, i -> (i.u[1] = 1.0))
+            for alg in (PETScDiffEq.TSRK(), PETScDiffEq.TSImplicit("bdf")), adaptive in (false, true)
+                local sol = SciMLBase.solve(
+                    still, alg; dt = 0.25, adaptive, tstops = [a, b], callback = set,
+                )
+                @test sol.u[end] == [1.0]
+                @test a in sol.t && b in sol.t
+            end
         end
     end
 
@@ -11203,6 +11252,21 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             end
         end
 
+        @testset "a -ts_view viewer that cannot open is refused before the solve" begin
+            local calls = Ref(0)
+            local counted = SciMLBase.ODEProblem(
+                (du, u, p, t) -> (calls[] += 1; du .= -u; nothing), [1.0], (0.0, 1.0),
+            )
+            local bad = PETScDiffEq.TSRK("5dp", ["-ts_view", "ascii:/nonexistent/ts.txt"])
+            @test_throws "PETSc refused the options" SciMLBase.solve(counted, bad)
+            @test calls[] == 0
+            @test_throws ArgumentError SciMLBase.init(counted, bad)
+            local file = tempname()
+            local viewed = PETScDiffEq.TSRK("5dp", ["-ts_view", "ascii:$file"])
+            @test SciMLBase.solve(counted, viewed).retcode == SciMLBase.ReturnCode.Success
+            @test occursin("TS Object", read(file, String))
+        end
+
         @testset "a solver the dense Jacobian cannot take is named with its matrix type" begin
             n = 8
             A = spdiagm(-1 => ones(n - 1), 0 => fill(-2.0, n), 1 => ones(n - 1))
@@ -11264,6 +11328,24 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             end
         end
 
+        @testset "a linear-solver value PETSc checks inside the first step is an ArgumentError" begin
+            local B = spdiagm(-1 => ones(7), 0 => fill(-2.0, 8), 1 => ones(7))
+            local banded = SciMLBase.ODEProblem(
+                SciMLBase.ODEFunction((du, u, p, t) -> mul!(du, B, u); jac_prototype = B),
+                ones(8), (0.0, 1.0),
+            )
+            for (opts, why) in (
+                    (["-pc_type", "lu", "-pc_factor_mat_solver_type", "superlu"], "superlu"),
+                    (["-pc_type", "lu", "-pc_factor_mat_ordering_type", "metisnd"], "metisnd"),
+                    (["-pc_type", "bjacobi", "-sub_pc_type", "ilut"], "PC type ilut"),
+                )
+                @test_throws "could not set up the linear solver from the options" SciMLBase.solve(
+                    banded, PETScDiffEq.TSImplicit("bdf", opts),
+                )
+                @test_throws why SciMLBase.solve(banded, PETScDiffEq.TSImplicit("bdf", opts))
+            end
+        end
+
         @testset "an option PETSc reads inside the solve is in force there" begin
             n = 8
             A = spdiagm(-1 => ones(n - 1), 0 => fill(-2.0, n), 1 => ones(n - 1))
@@ -11316,6 +11398,25 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             for kind in ("basic", "dsp")
                 sol = SciMLBase.solve(prob, PETScDiffEq.TSRK("5dp", ["-ts_adapt_type", kind]))
                 @test sol.retcode == SciMLBase.ReturnCode.Success
+            end
+        end
+
+        @testset "an adapter on a method with no error estimate is refused" begin
+            for (alg, kind) in (
+                    (PETScDiffEq.TSRK("4", ["-ts_adapt_type", "basic"]), "basic"),
+                    (PETScDiffEq.TSRosW("theta2", ["-ts_adapt_type", "dsp"]), "dsp"),
+                    (PETScDiffEq.TSARKIMEX("ars443", ["-ts_adapt_type", "basic"]), "basic"),
+                    (PETScDiffEq.TSIRK(2, ["-ts_adapt_type", "basic"]), "basic"),
+                )
+                @test_throws "no embedded error estimate in PETSc, so `-ts_adapt_type $kind`" SciMLBase.solve(
+                    prob, alg; dt = 0.1,
+                )
+            end
+            for alg in (
+                    PETScDiffEq.TSRK("4", ["-ts_adapt_type", "none"]),
+                    PETScDiffEq.TSImplicit("cn", ["-ts_adapt_type", "basic"]),
+                )
+                @test SciMLBase.solve(prob, alg; dt = 0.1).retcode == SciMLBase.ReturnCode.Success
             end
         end
 

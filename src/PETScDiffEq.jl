@@ -2244,6 +2244,20 @@ _near(t::Float32, bound) = 4 * eps(min(abs(t), floatmax(t)))
 _min_step(t::Float64) = zero(t)
 _min_step(t::Float32) = 4 * eps(abs(t))
 
+# The stops the step reached or passed go. A step that ends just short of a stop counts as
+# landing on it, but a stop just past one the step landed on stays, as in OrdinaryDiffEq.
+function _pop_reached_tstops!(integ, ctx, landed = true)
+    t, stops = integ.tdir * integ.t, integ.tstops
+    reached = false
+    while !isempty(stops) && stops[1] <= t
+        popfirst!(stops)
+        reached = true
+    end
+    landed && !reached && !isempty(stops) && stops[1] <= t + _near(integ.t, ctx.tbound) &&
+        popfirst!(stops)
+    return nothing
+end
+
 # Exact equality: accepted steps near a singularity can be closer than any tolerance.
 _last_recorded(ctx, t) = !isempty(ctx.ts) && ctx.ts[end] == t
 
@@ -6985,7 +6999,9 @@ function _setup_problem(
             # ILU(0) preconditions better in the reverse Cuthill-McKee order on wider patterns.
             width === nothing || banded_lu ||
                 append!(effective_options, ["-pc_factor_mat_ordering_type", "rcm"])
-            adaptive || append!(effective_options, ["-ts_adapt_type", "none"])
+            # glle's own controller divides by the state's length, so an empty one crashes it.
+            empty_glle = n == 0 && comm === nothing && _ts_type(alg) == "glle"
+            adaptive && !empty_glle || append!(effective_options, ["-ts_adapt_type", "none"])
             forced = force_dtmin && dtmin !== nothing && dtmin != 0
             forced &&
                 append!(effective_options, ["-ts_adapt_dt_min", _option(abs(R(dtmin)))])
@@ -7008,7 +7024,11 @@ function _setup_problem(
                 h.opts = PETScCompat.PetscOptions(petsclib; parsed...)
                 try
                     # Monitors and viewers are made here, so they follow the solve's own options.
-                    _with_options(() -> LibPETSc.TSSetFromOptions(petsclib, ts), h)
+                    _with_options(h) do
+                        LibPETSc.TSSetFromOptions(petsclib, ts)
+                        any(o -> _names_option(o, "ts_view"), effective_options) &&
+                            _open_ts_view(petsclib, something(comm, MPI.COMM_SELF))
+                    end
                     # Set after the options, as -ts_monitor_cancel removes every monitor set before.
                     LibPETSc.TSMonitorSet(petsclib, ts, ptrs.monitor, ctxptr)
                 catch e
@@ -7143,6 +7163,16 @@ function _setup_problem(
                 _set_ksp_type!(petsclib, ts, "gmres")
             end
             adapts = _adapts(running)
+            # PETSc's adaptors throw after the first step when the method has no estimate;
+            # theta's types estimate on their own (#491).
+            adapts === false && !fixed &&
+                first(split(running)) in ("rk", "rosw", "arkimex", "irk") && throw(
+                ArgumentError(
+                    "`$running` has no embedded error estimate in PETSc, so " *
+                        "`-ts_adapt_type $adapt_type` cannot choose its steps; use " *
+                        "`-ts_adapt_type none` with `dt`, or a method that has one",
+                ),
+            )
             # glle reports `none` but steps with its own controller unless an option sets
             # `-ts_adapt_type`, of which it takes only `none`.
             adapting = !fixed || running == "glle" &&
@@ -7270,7 +7300,9 @@ function _read_stats(h::TSHandles)
         reason = LibPETSc.TSGetConvergedReason(pl, ts),
         nsteps = nsteps,
         nreject = nreject,
-        nnonliniter = Int(LibPETSc.TSGetSNESIterations(pl, ts)) + ctx.nits,
+        # A Rosenbrock method runs no Newton iteration; PETSc counts each stage's linear solve.
+        nnonliniter = startswith(ctx.alg_name, "rosw") ? 0 :
+            Int(LibPETSc.TSGetSNESIterations(pl, ts)) + ctx.nits,
         nnonlinfail = nfail,
         iter = nsteps + nreject + nfail,
     )
@@ -7428,6 +7460,26 @@ function _warn_unread_options(h::TSHandles)
     return nothing
 end
 
+# TSSolve opens the -ts_view viewer only after its last step, which a viewer that cannot
+# open would then lose, so it is opened once here, where the options are refused.
+function _open_ts_view(pl, comm)
+    viewer, format = Ref{Ptr{Cvoid}}(C_NULL), Ref{Cint}(0)
+    set = Ref{LibPETSc.PetscBool}(LibPETSc.PETSC_FALSE)
+    _check_code(
+        ccall(
+            _symbol(pl, :PetscOptionsCreateViewer), _Err,
+            (
+                MPI.API.MPI_Comm, Ptr{Cvoid}, Ptr{Cchar}, Cstring, Ptr{Ptr{Cvoid}}, Ptr{Cint},
+                Ptr{LibPETSc.PetscBool},
+            ),
+            comm, C_NULL, C_NULL, "-ts_view", viewer, format, set,
+        ),
+    )
+    viewer[] == C_NULL ||
+        _check_code(ccall(_symbol(pl, :PetscViewerDestroy), _Err, (Ptr{Ptr{Cvoid}},), viewer))
+    return nothing
+end
+
 # Block Jacobi and SNES's colouring read their options when first set up, inside the solve.
 function _with_options(f::F, h::TSHandles) where {F}
     push!(h.opts)
@@ -7560,6 +7612,12 @@ function _refuse_matrix_type(e, h)
         solver, ftype, mtype, gamg = nothing, nothing, graph[1], true
     elseif e.code == PETSC_ERR_USER && why == "Require AIJ matrix"
         solver, ftype, mtype, gamg = nothing, nothing, nothing, true
+    elseif occursin(
+            r"^(Could not locate solver type|Unknown or unregistered type|Unable to find requested PC type)",
+            why,
+        )
+        # Values PETSc checks only when the first step sets up the preconditioner.
+        throw(ArgumentError("PETSc could not set up the linear solver from the options: $why"))
     else
         return nothing
     end
@@ -8308,6 +8366,8 @@ function _set_proposed_dt_unlocked(integ::PETScIntegrator, dt)
     h.fixed || (dt = max(dt, eps(integ.t)))
     _hand_step!(h, dt, getfield(opts, :dtmin), getfield(opts, :force_dtmin))
     _cap_step!(h.petsclib, h.ts, h.fixed)
+    # As in OrdinaryDiffEq, a fixed-step solve goes on at this step after a stop too.
+    setfield!(integ, :dtcache, integ.tdir * dt)
     return nothing
 end
 
@@ -10105,10 +10165,7 @@ function _step_unlocked(integ::PETScIntegrator, outer = nothing)
     ctx.fstart = reuse ? ctx.fend : nothing
     ctx.pdirty = false
     tol = _near(h.tf, ctx.tbound)
-    while !isempty(integ.tstops) &&
-            integ.tstops[1] <= integ.tdir * integ.t + _near(integ.t, ctx.tbound)
-        popfirst!(integ.tstops)
-    end
+    _pop_reached_tstops!(integ, ctx, false)
     # PETSc keeps the step shortened onto its max time, so `dtcache` holds the uncut one.
     stop = !isempty(integ.tstops) && integ.tstops[1] < h.tf - tol ? integ.tstops[1] : nothing
     target = stop === nothing ? h.tf : stop
@@ -10185,10 +10242,7 @@ function _step_unlocked(integ::PETScIntegrator, outer = nothing)
     saved = fired === false && _save_step!(integ, integ.t, true)
     # Discrete callbacks run with the stop they landed on still at the head of the queue.
     _apply_callbacks!(integ, saved, fired isa Bool ? nothing : fired)
-    while !isempty(integ.tstops) &&
-            integ.tstops[1] <= integ.tdir * integ.t + _near(integ.t, ctx.tbound)
-        popfirst!(integ.tstops)
-    end
+    _pop_reached_tstops!(integ, ctx)
     integ.finished && return nothing
     if integ.tdir * integ.t < h.tf - tol
         hnext = LibPETSc.TSGetTimeStep(pl, h.ts)
