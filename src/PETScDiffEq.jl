@@ -5,6 +5,7 @@ using ConstructionBase: ConstructionBase
 using DiffEqBase: DiffEqBase
 using DifferentiationInterface: DifferentiationInterface as DI
 using ForwardDiff: ForwardDiff
+using FunctionWrappers: FunctionWrappers
 using LinearAlgebra: LinearAlgebra, mul!
 using MPI: MPI
 using PETSc: PETSc
@@ -4066,6 +4067,16 @@ function _pattern_union(P1, P2)
     return sparse(rows, cols, ones(length(rows)), size(P1)...)
 end
 
+# An AutoSpecialize ODEFunction, a Vector{Float64} state and a Float64 time span.
+_wraps_functions(prob) =
+    prob.u0 isa Vector{Float64} && prob.tspan isa Tuple{Float64, Float64} &&
+    prob.f isa SciMLBase.ODEFunction &&
+    SciMLBase.specialization(prob.f) === SciMLBase.AutoSpecialize
+
+_wrapped_jac(j, ::P) where {P} = FunctionWrappers.FunctionWrapper{
+    Nothing, Tuple{Matrix{Float64}, Vector{Float64}, P, Float64},
+}(j)
+
 # PETSc only steps forward, so a reversed span runs in s = -t: dv/ds = -f(v, p, -s)
 # and G(t, u, u') becomes G(-s, v, -dv/ds). `dv` is negated in place and restored.
 _reverse_rhs(f) = (du, u, p, s) -> (f(du, u, p, _user_t(-one(s), s)); du .*= -1; nothing)
@@ -6722,6 +6733,11 @@ function _setup_problem(
         jac_fn = jac_fn === nothing ? nothing :
             is_dae ? _reverse_dae_jac(jac_fn) :
             dm_jac || alg isa TSAlpha2 ? _reverse_dm_jac(jac_fn) : _reverse_jac(jac_fn)
+    end
+    # Wrapped last, for the `p` the context holds, which initialization may change the type of.
+    if builds_jac && comm === nothing && dm === nothing && _wraps_functions(prob) &&
+            !(prob.f.jac_prototype isa SparseMatrixCSC)
+        jac_fn = _wrapped_jac(jac_fn, p)
     end
     jac_prototype = has_jac ? prob.f.jac_prototype : nothing
     uses_sparse_jac = jac_prototype isa SparseMatrixCSC
