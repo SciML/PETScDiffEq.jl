@@ -7,8 +7,10 @@ and `abstol` (either may be a vector of per-component tolerances), `saveat`, `sa
 `save_start`, `save_end`, `save_on`, `save_idxs`, `save_discretes`, `dense`, `callback`,
 `tstops`, `d_discontinuities`, `unstable_check`, `isoutofdomain`, `calculate_error`,
 `timeseries_errors`, `dense_errors`, `verbose` and `initializealg`. The warning a solve that
-ends early gives is logged at the `instability` level of a `DEVerbosity`, so
-`verbose = DEVerbosity(SciMLLogging.None())` silences it, as do `SciMLLogging.None()` and
+ends early gives is logged under the `DEVerbosity` toggle OrdinaryDiffEq uses for the same
+stop: `max_iters` at `maxiters`, `dt_min_unstable` below `dtmin`, `dt_epsilon` for a step
+below the floating point spacing, and `instability` for `unstable_check` or a failed step.
+`verbose = DEVerbosity(SciMLLogging.None())` silences them, as do `SciMLLogging.None()` and
 `false`. Keywords it cannot honour emit a warning rather than being silently dropped.
 `tstops` can also be a function `tstops(p, tspan)`, called once the problem is initialized
 and again at each `reinit!`, as in OrdinaryDiffEq.
@@ -29,7 +31,8 @@ solve steps at `dt`. In an adaptive solve, a step from `set_proposed_dt!` below 
 point spacing at `t` is raised to that spacing, as OrdinaryDiffEq raises every step. PETSc's rule for landing on a stop or the final time is kept: a step
 that would leave less than 1% of itself before one is stretched onto it, where
 OrdinaryDiffEq takes the short step after it. `TSGeneric("glle")` picks its steps with its
-own controller, which ignores `dtmax`. A NaN `dt`, `dtmin` or `dtmax`, an infinite `dt` and
+own controller, which ignores `dtmax`, `reltol` and `abstol` (with a warning for the
+tolerances); its own are set with `-ts_gl_rtol` and `-ts_gl_atol`. A NaN `dt`, `dtmin` or `dtmax`, an infinite `dt` and
 a zero `dtmax` throw an `ArgumentError`, where OrdinaryDiffEq ends the solve with `DtNaN` or
 `Unstable`, or takes an infinite `dt` as the whole span. `d_discontinuities` are stepped onto, and, as SciML defines them,
 the step after each starts one ULP past it, so the right-hand side there sees the new regime

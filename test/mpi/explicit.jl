@@ -279,7 +279,8 @@ crossing_last_row(idx, level) =
                 warned(() -> solve(breaks(idx, a), a; kw...))
             end
             @test sol.retcode == retcode
-            @test warnings == (adaptive_step(kw) ? 1 : 0)
+            # A step floor also warns that the solve stopped below it.
+            @test warnings == (adaptive_step(kw) ? (haskey(kw, :dtmin) ? 2 : 1) : 0)
             @test matches_serial(sol, ref)
             @test anywhere(!all(isfinite, sol.u[end])) == !adaptive_step(kw)
             @test !anywhere(any(u -> !all(isfinite, u), sol.u[1:(end - 1)]))
@@ -465,7 +466,7 @@ crossing_last_row(idx, level) =
                     k == 30 && set_u!(integ, first_block(idx) .* integ.u)
                     k == 40 && (integ.u .*= first_block(idx))
                     k == 50 && savevalues!(integ, true)
-                    k == 60 && change_t_via_interpolation!(integ, (integ.tprev + integ.t) / 2)
+                    k == 60 && change_t_via_interpolation!(integ, (integ.tprev + integ.t) / 2, Val{true})
                 end
                 first_sol = integ.sol
                 reinit!(integ, 2 .* heat0(idx))
@@ -627,7 +628,7 @@ crossing_last_row(idx, level) =
         )
         @test refused(
             () -> solve(prob, TSRK("5dp", ["-ts_type", "beuler"]; comm); dt = 0.1),
-            "`beuler` cannot run",
+            "`beuler` is an implicit PETSc type",
         )
         bad = fill(1.0e-8, n + (rank == thrower))
         e = caught(() -> solve(prob, TSRK("5dp"; comm); abstol = bad))
