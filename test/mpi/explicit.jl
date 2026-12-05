@@ -279,7 +279,8 @@ crossing_last_row(idx, level) =
                 warned(() -> solve(breaks(idx, a), a; kw...))
             end
             @test sol.retcode == retcode
-            @test warnings == (adaptive_step(kw) ? 1 : 0)
+            # A step floor also warns that the solve stopped below it.
+            @test warnings == (adaptive_step(kw) ? (haskey(kw, :dtmin) ? 2 : 1) : 0)
             @test matches_serial(sol, ref)
             @test anywhere(!all(isfinite, sol.u[end])) == !adaptive_step(kw)
             @test !anywhere(any(u -> !all(isfinite, u), sol.u[1:(end - 1)]))

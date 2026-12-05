@@ -1768,6 +1768,43 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             @test_throws "the options pick `-ts_adapt_type`" (integ.opts.adaptive = false)
         end
 
+        @testset "a theta type under an adaptor adapts on PETSc's estimate" begin
+            local calls = Ref(0)
+            local inside(u, p, t) = (calls[] += 1; false)
+            for sub in ("cn", "beuler", "theta")
+                local alg = PETScDiffEq.TSImplicit(sub, ["-ts_adapt_type", "basic"])
+                calls[] = 0
+                local integ = @test_logs min_level = Logging.Warn SciMLBase.init(
+                    prob, alg; dt = 0.1, reltol = 1.0e-5, abstol = 1.0e-5, isoutofdomain = inside,
+                )
+                @test SciMLBase.isadaptive(integ)
+                local sol = SciMLBase.solve!(integ)
+                @test sol.retcode == SciMLBase.ReturnCode.Success
+                @test calls[] == length(sol.t) - 1
+            end
+            @test !SciMLBase.isadaptive(SciMLBase.init(prob, PETScDiffEq.TSImplicit("cn"); dt = 0.1))
+            for sub in ("cn", "beuler", "theta")
+                local glee = PETScDiffEq.TSImplicit(sub, ["-ts_adapt_type", "glee"])
+                for kw in ((;), (; dt = 0.1))
+                    @test_throws "`$sub` has no error estimate for `-ts_adapt_type glee`; use `basic` or `dsp`" begin
+                        SciMLBase.init(prob, glee; kw...)
+                    end
+                end
+                for adaptor in ("basic", "dsp")
+                    local alg = PETScDiffEq.TSImplicit(sub, ["-ts_adapt_type", adaptor])
+                    local errors = map((1.0e-3, 1.0e-5)) do tol
+                        local integ = SciMLBase.init(prob, alg; reltol = tol, abstol = tol)
+                        @test SciMLBase.isadaptive(integ)
+                        local sol = SciMLBase.solve!(integ)
+                        @test sol.retcode == SciMLBase.ReturnCode.Success
+                        @test sol.t[end] == 1
+                        abs(sol.u[end][1] - exp(-1))
+                    end
+                    @test errors[2] < errors[1]
+                end
+            end
+        end
+
         @testset "adaptive = true is refused for a method with no error estimate" begin
             for alg in (PETScDiffEq.TSRK("4"), PETScDiffEq.TSImplicit("cn"))
                 integ = SciMLBase.init(prob, alg; dt = 0.1)
@@ -1871,12 +1908,13 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
                     PETScDiffEq.TSRK("5dp"), PETScDiffEq.TSRosW(), PETScDiffEq.TSImplicit("bdf"),
                     PETScDiffEq.TSARKIMEX(),
                 )
-            sol = @test_logs SciMLBase.solve(prob, alg; maxiters = 60)
+            stop = (:warn, r"^Verbosity toggle: max_iters")
+            sol = @test_logs stop SciMLBase.solve(prob, alg; maxiters = 60)
             @test sol.retcode == SciMLBase.ReturnCode.MaxIters
             @test sum(counts(sol)) == 60
             @test sol.stats.naccept < 60
             integ = SciMLBase.init(prob, alg; maxiters = 60)
-            @test_logs SciMLBase.solve!(integ)
+            @test_logs stop SciMLBase.solve!(integ)
             @test integ.iter == 60
             @test integ.sol.retcode == SciMLBase.ReturnCode.MaxIters
             @test counts(integ.sol) == counts(sol)
@@ -2274,6 +2312,79 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
     end
 
     @testset "reinit!" begin
+        @testset "a DAE given a state goes on from the derivative it holds" begin
+            local residual!(r, du, u, p, t) = (r[1] = du[1] - t; r[2] = u[2] - 2u[1]; nothing)
+            local dae = SciMLBase.DAEProblem(
+                residual!, [0.0, 0.0], [0.0, 0.0], (0.0, 1.0); differential_vars = [true, false],
+            )
+            for alg in (PETScDiffEq.TSDAE("beuler"), PETScDiffEq.TSDAE("bdf"))
+                local integ = SciMLBase.init(
+                    dae, alg; dt = 0.5, adaptive = false, initializealg = SciMLBase.CheckInit(),
+                )
+                SciMLBase.solve!(integ)
+                SciMLBase.reinit!(integ, copy(integ.u); t0 = 1.0, tf = 2.0)
+                local sol = SciMLBase.solve!(integ)
+                @test sol.retcode == SciMLBase.ReturnCode.Success
+                @test sol.u[end][2] == 2 * sol.u[end][1]
+                # Without a state it starts from the problem's du0, as OrdinaryDiffEq does.
+                @test_throws SciMLBase.CheckInitFailureError SciMLBase.reinit!(
+                    integ; t0 = 1.0, tf = 2.0,
+                )
+            end
+        end
+        @testset "a DAE restarts from the derivative of the start it is given" begin
+            local slope!(rate) = (r, du, u, p, t) ->
+            (r[1] = du[1] - rate(p, t); r[2] = u[2] - 2u[1]; nothing)
+            local function ended(alg, rate, du0; kw...)
+                local prob = SciMLBase.DAEProblem(slope!(rate), du0, zeros(2), (0.0, 1.0), 1.0)
+                local integ = SciMLBase.init(prob, alg; dt = 0.5, adaptive = false, kw...)
+                SciMLBase.solve!(integ)
+                return integ
+            end
+            local ok = SciMLBase.ReturnCode.Success
+            for alg in (PETScDiffEq.TSDAE("beuler"), PETScDiffEq.TSDAE("bdf"))
+                for reinit_dae in (true, false)
+                    local integ = ended(alg, *, zeros(2))
+                    local final = copy(integ.u)
+                    SciMLBase.reinit!(integ, copy(integ.prob.u0); reinit_dae)
+                    @test SciMLBase.get_du(integ) == [0.0, 0.0]
+                    @test SciMLBase.solve!(integ).retcode == ok
+                    @test integ.u ≈ final
+                end
+                local integ = ended(alg, *, zeros(2))
+                local final = copy(integ.u)
+                integ.p = 0.0
+                SciMLBase.reinit!(integ, copy(integ.u); t0 = 1.0, tf = 2.0)
+                @test SciMLBase.get_du(integ) == [0.0, 0.0]
+                @test SciMLBase.solve!(integ).retcode == ok
+                @test integ.u ≈ final
+            end
+
+            # The state is back at u0 at t = 1, where du[1] is 0.5 and not du0's -1.5.
+            local beuler = PETScDiffEq.TSDAE("beuler")
+            local back() = ended(beuler, (p, t) -> 2t - 1.5, [-1.5, -3.0])
+            for same in (identity, copy)
+                local integ = back()
+                @test integ.u == integ.prob.u0
+                SciMLBase.reinit!(integ, same(integ.prob.u0); t0 = 1.0, tf = 2.0)
+                @test SciMLBase.get_du(integ) ≈ [0.5, 1.0]
+                @test SciMLBase.solve!(integ).retcode == ok
+                @test integ.u ≈ [2.0, 4.0]
+            end
+            @test_throws SciMLBase.CheckInitFailureError SciMLBase.reinit!(
+                back(); t0 = 1.0, tf = 2.0,
+            )
+
+            # `erase_sol = false` sets up a new TS, where the default reuses the old one.
+            for erase_sol in (true, false)
+                local integ = ended(beuler, (p, t) -> t / 3, zeros(Float32, 2); abstol = 1.0e-10)
+                SciMLBase.reinit!(integ, copy(integ.u); t0 = 1.0, tf = 2.0, erase_sol)
+                local du = SciMLBase.get_du(integ)
+                @test eltype(du) == Float64
+                @test abs(du[1] - 1 / 3) <= 1.0e-10
+                @test SciMLBase.solve!(integ).retcode == ok
+            end
+        end
         @testset "the new start is written into the arrays the integrator holds" begin
             for u0 in ([1.0, 2.0], [1.0 2.0; 3.0 4.0])
                 prob = SciMLBase.ODEProblem(decay!, u0, (0.0, 1.0))
@@ -2834,6 +2945,12 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
         single = SciMLBase.ODEProblem(decay!, Float32[1], (0.0f0, 1.0f0))
         PETScDiffEq._SINGLE_BUILDS &&
             @test_throws why SciMLBase.solve(single, glle; dt = 0.1f0, adaptive = false)
+        # glle's controller weighs its error with its own tolerances.
+        local ignored = (:warn, r"^`glle` picks its steps with its own controller and tolerances")
+        local loose = @test_logs ignored SciMLBase.solve(prob, glle; dt = 0.01, reltol = 1.0e-9)
+        @test loose.t == SciMLBase.solve(prob, glle; dt = 0.01).t
+        local own = PETScDiffEq.TSGeneric("glle", ["-ts_gl_rtol", "1e-9", "-ts_gl_atol", "1e-9"])
+        @test length(SciMLBase.solve(prob, own; dt = 0.01).t) > length(loose.t)
         # glle's own controller divides by the state's length, so an empty state steps at dt.
         empty = SciMLBase.ODEProblem((du, u, p, t) -> nothing, Float64[], (0.0, 1.0))
         @test SciMLBase.solve(empty, glle; dt = 0.1).retcode == SciMLBase.ReturnCode.Success
@@ -4727,7 +4844,9 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
                         breaks, PETScDiffEq.TSRK("5dp"); dtmin = 0.01, callback = never,
                     ),
                 )
-                floored = @test_logs (:warn, r"floating point exception") run()
+                floored = @test_logs (:warn, r"floating point exception") (
+                    :warn, r"^Verbosity toggle: dt_min_unstable",
+                ) run()
                 @test floored.retcode == SciMLBase.ReturnCode.DtLessThanMin
                 @test 0.45 < floored.t[end] < 0.5
             end
@@ -4845,12 +4964,30 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             for pr in (breaks, runaway), kw in ((;), (; callback = never)),
                     verbose in (
                         false, logging.None(), quiet,
-                        PETScDiffEq.DiffEqBase.DEVerbosity(instability = logging.Silent()),
+                        PETScDiffEq.DiffEqBase.DEVerbosity(
+                            instability = logging.Silent(), dt_epsilon = logging.Silent(),
+                        ),
                     )
                 sol = @test_logs min_level = Logging.Warn SciMLBase.solve(
                     pr, PETScDiffEq.TSRK("5dp"); verbose, kw...,
                 )
                 @test sol.retcode == SciMLBase.ReturnCode.Unstable
+            end
+            # Each stop warns under the toggle OrdinaryDiffEq's check_error uses for it.
+            toggle(name) = Regex("^Verbosity toggle: $name")
+            decay = SciMLBase.ODEProblem((du, u, p, t) -> (du .= -u; nothing), [1.0], (0.0, 10.0))
+            for (pr, kw, name) in (
+                    (decay, (; maxiters = 5), "max_iters"),
+                    (runaway, (; dtmin = 1.0e-3), "dt_min_unstable"),
+                    (decay, (; unstable_check = (dt, u, p, t) -> t > 1), "instability"),
+                    (runaway, (;), "dt_epsilon"),
+                )
+                @test_logs (:warn, toggle(name)) SciMLBase.solve(pr, PETScDiffEq.TSRK("5dp"); kw...)
+                integ = SciMLBase.init(pr, PETScDiffEq.TSRK("5dp"); kw...)
+                @test_logs (:warn, toggle(name)) SciMLBase.solve!(integ)
+                @test_logs min_level = Logging.Warn SciMLBase.solve(
+                    pr, PETScDiffEq.TSRK("5dp"); verbose = quiet, kw...,
+                )
             end
             for verbose in (false, logging.None(), quiet)
                 integ = SciMLBase.init(breaks, PETScDiffEq.TSRK("5dp"))
@@ -9901,6 +10038,30 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             @test noend.t ≈ [0.0]
         end
 
+        @testset "save_end = false keeps a callback's saves at tf, as OrdinaryDiffEq does" begin
+            local rk = PETScDiffEq.TSRK("5dp")
+            local still = SciMLBase.ODEProblem((du, u, p, t) -> (du .= 0; nothing), [0.0], (0.0, 1.0))
+            # Tsit5's saves at tf for each callback, and the state saved there.
+            for (affect!, positions, at_tf) in (
+                        (i -> (i.u[1] = 1.0), (true, true), [0.0, 1.0]),
+                        (i -> nothing, (true, true), [0.0, 0.0]),
+                        (i -> (i.u[1] = 1.0), (false, true), [1.0]),
+                        (i -> (i.u[1] = 1.0), (true, false), [0.0]),
+                    ), adaptive in (false, true)
+                local at_end = SciMLBase.DiscreteCallback(
+                    (u, t, i) -> t == 1.0, affect!; save_positions = positions,
+                )
+                local stepping = adaptive ? (; tstops = [1.0]) : (; dt = 0.25, adaptive)
+                local sol = SciMLBase.solve(
+                    still, rk; stepping..., callback = at_end, save_end = false,
+                )
+                @test first.(sol.u[sol.t .== 1.0]) == at_tf
+                @test count(sol.t .< 1.0) == count(
+                    SciMLBase.solve(still, rk; stepping..., save_end = false).t .< 1.0,
+                )
+            end
+        end
+
         @testset "save_start = false keeps a callback's save at t0" begin
             dose() = DiffEqCallbacks.PeriodicCallback(
                 i -> (i.u[1] += 1.0), 0.5; initial_affect = true,
@@ -13606,6 +13767,14 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
         @test SciMLBase.alg_order(PETScDiffEq.TSImplicit("bdf")) == 2
         @test SciMLBase.alg_order(PETScDiffEq.TSImplicit("bdf"; order = 4)) == 4
         @test SciMLBase.alg_order(PETScDiffEq.TSDAE("bdf"; order = 3)) == 3
+        # The options are read after the keywords, so the order they set is the one run.
+        @test SciMLBase.alg_order(PETScDiffEq.TSDAE("theta", ["-ts_theta_theta", "1.0"])) == 1
+        @test SciMLBase.alg_order(PETScDiffEq.TSImplicit("theta", 0.5, ["-ts_theta_theta=1"])) == 1
+        @test SciMLBase.alg_order(PETScDiffEq.TSImplicit("bdf", ["-ts_bdf_order", "5"])) == 5
+        @test SciMLBase.alg_order(
+            PETScDiffEq.TSImplicit("bdf", ["-ts_bdf_order", "4"]; order = 3),
+        ) == 4
+        @test SciMLBase.alg_order(PETScDiffEq.TSIRK(1, ["-ts_irk_nstages", "3"])) == 6
         @test_throws ArgumentError SciMLBase.alg_order(PETScDiffEq.TSRK("9zz"))
         prob = SciMLBase.ODEProblem(decay!, [1.0], (0.0, 1.0))
         for alg in (

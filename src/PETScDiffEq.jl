@@ -812,11 +812,25 @@ SciMLBase.alg_order(alg::TSRK) = _order(_RK_ORDER, "TSRK", alg.subtype)
 SciMLBase.alg_order(alg::TSRosW) = _order(_ROSW_ORDER, "TSRosW", alg.subtype)
 SciMLBase.alg_order(alg::TSARKIMEX) = _arkimex_order(alg.subtype)
 SciMLBase.alg_order(alg::TSMPRK) = _order(_MPRK_ORDER, "TSMPRK", alg.subtype)
-SciMLBase.alg_order(alg::TSIRK) = 2 * alg.nstages
+SciMLBase.alg_order(alg::TSIRK) =
+    2 * something(_option_parse(Int, alg.petsc_options, "ts_irk_nstages"), alg.nstages)
 SciMLBase.alg_order(alg::TSBasicSymplectic) = parse(Int, alg.subtype)
 SciMLBase.alg_order(::TSAlpha2) = 2
-SciMLBase.alg_order(alg::TSImplicit) = _implicit_order(alg.subtype, alg.theta, alg.order)
-SciMLBase.alg_order(alg::TSDAE) = _implicit_order(alg.subtype, nothing, alg.order)
+SciMLBase.alg_order(alg::TSImplicit) = _option_order(alg, alg.theta)
+SciMLBase.alg_order(alg::TSDAE) = _option_order(alg, nothing)
+
+# The options are read after the keywords, so a theta or BDF order they set is the one run.
+function _option_order(alg, theta)
+    set_theta = _option_parse(Float64, alg.petsc_options, "ts_theta_theta")
+    set_order = _option_parse(Int, alg.petsc_options, "ts_bdf_order")
+    return _implicit_order(
+        alg.subtype, set_theta === nothing ? theta : set_theta,
+        set_order === nothing ? alg.order : set_order,
+    )
+end
+
+_option_parse(T, opts, name) =
+    (v = _option_value(opts, name); v === nothing ? nothing : tryparse(T, v))
 
 # The subtype comes from the options, with PETSc's default when they do not set it.
 function SciMLBase.alg_order(alg::TSGeneric)
@@ -930,7 +944,7 @@ mutable struct TSContext{R, S, A, F, F2, JAC, JBUF, P, L, V}
     flat_vec::Any
     wrapped_u::Any
     forced::Bool
-    stuck::Union{Nothing, String}
+    stuck::Union{Nothing, Pair{Symbol, String}}
     nfail::Int
     nits::Int
     tbound::R
@@ -952,6 +966,7 @@ mutable struct TSContext{R, S, A, F, F2, JAC, JBUF, P, L, V}
     trial::Int
     adapts::Union{Nothing, Bool}
     kept::Int
+    loose::Int
 end
 
 _distributed(alg::AnyPETScTS) = alg.comm != MPI.COMM_SELF
@@ -2100,7 +2115,7 @@ function _post_step_serial!(ctx, ts)
             u = _read_state!(ctx.u, ctx, flat)
             ctx.unstable !== nothing &&
                 ctx.unstable(ctx.tdir * hnext, _as_u0(ctx, u), ctx.p, _user_t(ctx.tdir, s)) &&
-                (ctx.unstable_hit = stop = true)
+                (ctx.unstable_hit = stop = true; _unstable_check_hit!(ctx, s))
             ctx.halt_nonfinite && !all(isfinite, u) && (stop = true)
         end
         stop && LibPETSc.TSSetConvergedReason(pl, ts, LibPETSc.TS_CONVERGED_USER)
@@ -2119,6 +2134,9 @@ function _land_on_max_time!(pl, ts, s, smax)
     LibPETSc.TSSetConvergedReason(pl, ts, LibPETSc.TS_CONVERGED_TIME)
     return nothing
 end
+
+_unstable_check_hit!(ctx, s) = ctx.stuck === nothing &&
+    (ctx.stuck = :instability => "`unstable_check` returned true at t = $(_user_t(ctx.tdir, s))")
 
 # Reduces on every rank after every step, so no early return may skip it.
 function _post_step_collective!(ctx, ts_ptr)
@@ -2159,6 +2177,7 @@ function _post_step_collective!(ctx, ts_ptr)
         threw && ctx.err === nothing && (ctx.err = _remote_error())
         ctx.dt_too_small |= small
         ctx.unstable_hit |= unstable
+        unstable && _unstable_check_hit!(ctx, s)
         (threw || small || unstable || nonfinite) &&
             LibPETSc.TSSetConvergedReason(pl, ts, LibPETSc.TS_CONVERGED_USER)
     catch e
@@ -2458,9 +2477,10 @@ _warn_dense_saveat(verbose) = SciMLLogging.@SciMLMessage(
     _verbosity(verbose), :dense_output_saveat,
 )
 
-function _ends_early(alg, why, verbose)
+# The toggles are DEVerbosity's, as OrdinaryDiffEq's check_error uses them.
+function _ends_early(alg, why, verbose, toggle = :instability)
     SciMLLogging.@SciMLMessage(
-        "`$(_warn_name(alg))` ends here because $why", _verbosity(verbose), :instability,
+        "`$(_warn_name(alg))` ends here because $why", _verbosity(verbose), toggle,
     )
     return nothing
 end
@@ -2842,8 +2862,8 @@ function _check_stage_body!(ctx, ts, t::R, y, accept) where {R}
             # PetscBool is 4 bytes before PETSc 3.24 and 1 after, and PETSc set it true.
             unsafe_store!(Ptr{UInt8}(accept), 0x00)
             ctx.unstable_hit = true
-            ctx.stuck = lost ? _lost_update_message(R, _user_t(ctx.tdir, s)) :
-                "its step fell below the floating point spacing at t = " *
+            ctx.stuck = lost ? :instability => _lost_update_message(R, _user_t(ctx.tdir, s)) :
+                :dt_epsilon => "its step fell below the floating point spacing at t = " *
                 "$(_user_t(ctx.tdir, s))"
             LibPETSc.TSSetConvergedReason(pl, ts, LibPETSc.TS_DIVERGED_STEP_REJECTED)
             return LibPETSc.PetscErrorCode(0)
@@ -2873,7 +2893,7 @@ function _check_stage_body!(ctx, ts, t::R, y, accept) where {R}
         elseif next < h
             return LibPETSc.PetscErrorCode(0)
         end
-        ctx.stuck = "its nonlinear solve failed at every step size tried"
+        ctx.stuck = :instability => "its nonlinear solve failed at every step size tried"
         LibPETSc.TSSetConvergedReason(
             pl, ts, next < h ? LibPETSc.TS_DIVERGED_STEP_REJECTED :
                 LibPETSc.TS_DIVERGED_NONLINEAR_SOLVE,
@@ -6815,7 +6835,7 @@ function _setup_problem(
         force_dtmin && dtmin !== nothing && dtmin != 0,
         nothing, 0, 0, bound,
         false, false, step_limit, false, nothing, nothing, 0, 0, false, shape, nothing,
-        nothing, mass_slope, tf, -1, -1, _adapts(_warn_name(alg)), 0,
+        nothing, mass_slope, tf, -1, -1, _adapts(_warn_name(alg)), 0, 0,
     )::TSContext
     h = Base.inferencebarrier(TSHandles)(
         ctx, petsclib, LibPETSc.TS(petsclib), uvec, nothing, nothing, ad_calls, nothing,
@@ -7007,6 +7027,17 @@ function _setup_problem(
             # glle's own controller divides by the state's length, so an empty one crashes it.
             empty_glle = n == 0 && comm === nothing && _ts_type(alg) == "glle"
             adaptive && !empty_glle || append!(effective_options, ["-ts_adapt_type", "none"])
+            # glle weighs its error with tolerances of its own; passed on, a loose one can
+            # make its controller fail where its defaults succeed, so the user is told instead.
+            if _ts_type(alg) == "glle" && (reltol !== nothing || abstol !== nothing)
+                push!(
+                    setup_warnings,
+                    "`glle` picks its steps with its own controller and tolerances, so " *
+                        "reltol/abstol have no effect; set `-ts_gl_rtol` and `-ts_gl_atol` " *
+                        "in `petsc_options` instead",
+                )
+                @warn setup_warnings[end]
+            end
             forced = force_dtmin && dtmin !== nothing && dtmin != 0
             forced &&
                 append!(effective_options, ["-ts_adapt_dt_min", _option(abs(R(dtmin)))])
@@ -7168,6 +7199,16 @@ function _setup_problem(
                 _set_ksp_type!(petsclib, ts, "gmres")
             end
             adapts = _adapts(running)
+            # PETSc's theta types give `basic` and `dsp` an error estimate, though they default to `none`.
+            if !fixed && running in ("beuler", "cn", "theta")
+                adapt_type in ("basic", "dsp") || throw(
+                    ArgumentError(
+                        "`$running` has no error estimate for `-ts_adapt_type $adapt_type`; " *
+                            "use `basic` or `dsp`",
+                    ),
+                )
+                adapts = true
+            end
             # PETSc's adaptors throw after the first step when the method has no estimate;
             # theta's types estimate on their own (#491).
             adapts === false && !fixed &&
@@ -7245,8 +7286,8 @@ function _setup_problem(
                 ctx.hermite = !has_mass && !is_dae
                 ctx.interpolates = nothing
                 ctx.alg_name = running
-                ctx.adapts = _adapts(running)
             end
+            ctx.adapts = adapts
             tableau = _tableau_name(petsclib, ts, running)
             if _implicit_first_stage(tableau)
                 ctx.interpolates = false
@@ -7357,11 +7398,13 @@ function _assemble(
     # A zero span's point at tf is its start, which save_start keeps.
     # A callback's own saves at tf stay, as only the step's end point is dropped.
     # A saveat time a few ulps from t0 or tf is saved at that time, so it is not the step's.
-    if !h.save_end && t0 != tf && !isempty(ctx.ts) && abs(ctx.ts[end] - tf) <= tol &&
-            length(ctx.ts) != ctx.kept && !insorted(ctx.ts[end], ctx.saveat)
-        pop!(ctx.ts)
-        pop!(ctx.us)
-        ctx.dense && pop!(ctx.dus)
+    drop = 0 < ctx.loose <= length(ctx.ts) && abs(ctx.ts[ctx.loose] - tf) <= tol ?
+        ctx.loose : length(ctx.ts) != ctx.kept ? length(ctx.ts) : 0
+    if !h.save_end && t0 != tf && drop > 0 && abs(ctx.ts[drop] - tf) <= tol &&
+            !insorted(ctx.ts[drop], ctx.saveat)
+        deleteat!(ctx.ts, drop)
+        deleteat!(ctx.us, drop)
+        ctx.dense && deleteat!(ctx.dus, drop)
     end
     # Only a start point the setup recorded is dropped; a callback's save at t0 stays.
     if ctx.save_start && !h.save_start && length(ctx.ts) > 1 &&
@@ -7385,7 +7428,17 @@ function _assemble(
     else
         SciMLBase.ReturnCode.Failure
     end
-    ctx.stuck === nothing || _ends_early(alg, ctx.stuck, verbose)
+    t_end = _user_t(h.tdir, tend)
+    if ctx.stuck !== nothing
+        _ends_early(alg, last(ctx.stuck), verbose, first(ctx.stuck))
+    elseif retcode == SciMLBase.ReturnCode.MaxIters
+        _ends_early(alg, "it reached `maxiters` at t = $t_end", verbose, :max_iters)
+    elseif retcode == SciMLBase.ReturnCode.DtLessThanMin
+        _ends_early(
+            alg, "its next step is below `dtmin` = $(ctx.dtmin) at t = $t_end", verbose,
+            :dt_min_unstable,
+        )
+    end
     if h.jac_mat !== nothing && h.ad_calls === nothing && st.nsteps > 0 && ctx.njacs == 0
         @warn "`$(_ts_type(alg))` took $(st.nsteps) steps without ever calling the " *
             "Jacobian this package gave PETSc, so it is not solving implicitly and the " *
@@ -7988,7 +8041,9 @@ function _stalled!(h, alg, t, verbose)
     LibPETSc.TSSetStepNumber(pl, h.ts, LibPETSc.TSGetStepNumber(pl, h.ts) - 1)
     ctx.nreject += 1
     ctx.unstable_hit = true
-    _ends_early(alg, "its step fell below the floating point spacing at t = $t", verbose)
+    _ends_early(
+        alg, "its step fell below the floating point spacing at t = $t", verbose, :dt_epsilon,
+    )
     return nothing
 end
 
@@ -9214,7 +9269,10 @@ function _apply_callbacks!(integ::PETScIntegrator, saved::Bool, stopped = nothin
         integ.finished && return nothing
         ctx.ncondition += 1
         _checked_anywhere(() -> cb.condition(integ.u, integ.t, integ), ctx.comm) || continue
+        # The step's own point stands for the save before the affect!, or is the step's alone.
+        saved && !cb.save_positions[1] && (ctx.loose = length(ctx.ts))
         cb.save_positions[1] && !saved && _save_here!(integ)
+        cb.save_positions[1] && (ctx.kept = length(ctx.ts))
         saved = false
         integ.derivative_discontinuity = true
         _pin_step!(integ)
@@ -9242,6 +9300,7 @@ function _apply_callbacks!(integ::PETScIntegrator, saved::Bool, stopped = nothin
         if cb.save_positions[2]
             _save_here!(integ)
             _save_discretes!(integ, cb)
+            ctx.kept = length(ctx.ts)
         end
     end
     stopped === nothing || _finish!(integ, stopped)
@@ -9700,7 +9759,7 @@ end
 _refill(old, new) = typeof(old) === typeof(new) && size(old) == size(new) ? copyto!(old, new) : new
 
 function _reinit_unlocked(
-        integ::PETScIntegrator, u0 = integ.prob.u0;
+        integ::PETScIntegrator, u0, given::Bool;
         reset_dt = nothing, reinit_cache = true,
         t0 = integ.prob.tspan[1], tf = integ.prob.tspan[2],
         erase_sol = true, saveat = nothing, tstops = integ.tstops_cache,
@@ -9729,6 +9788,11 @@ function _reinit_unlocked(
         integ.prob; u0 = _retype(integ.prob.u0, u0), tspan = _retype(integ.prob.tspan, (t0, tf)),
         p = integ.p,
     )
+    if prob isa SciMLBase.DAEProblem &&
+            _everywhere(old.ctx.comm, given && _starts_at_end(old.ctx, prob, integ.tdir))
+        du0 = _integ_state(old.ctx, integ.tdir .* old.ctx.fend, identity)
+        prob = SciMLBase.remake(prob; du0)
+    end
     written = getfield(integ.opts, :written)
     # No setter sees a tolerance vector written in place, so compare it with the one set up.
     moved = filter(
@@ -9798,6 +9862,7 @@ function _reinit_unlocked(
     end
     reused || _destroy!(old)
     h.ctx.kept = 0
+    h.ctx.loose = 0
     if _overrides(get(setup_kwargs, :initializealg, DiffEqBase.DefaultInit()), prob.f)
         setfield!(integ, :p, convert(fieldtype(typeof(integ), :p), h.ctx.p))
         integ.prob = _with_p(integ.prob, integ.p)
@@ -9842,6 +9907,10 @@ end
 _retype(old, new) = !(eltype(old) <: Union{AbstractFloat, Complex}) ? new :
     new isa AbstractArray ? _partition(new, new, eltype(old)) : eltype(old).(new)
 
+# Whether the derivative `ctx` holds is the one at the start of `prob`.
+_starts_at_end(ctx, prob, tdir) = ctx.fend !== nothing && !ctx.pdirty &&
+    tdir * oftype(ctx.end_s, prob.tspan[1]) == ctx.end_s && _same_entries(prob.u0, ctx.end_u)
+
 # `f` keeps seeing the problem's shape and array type, so another is read in linear order.
 function _in_shape(old, new)
     new isa AbstractArray || return new
@@ -9858,8 +9927,10 @@ function _in_shape(old, new)
     return retype ? _partition(old, new, T) : reshape(new, size(old))
 end
 
-SciMLBase.reinit!(integ::PETScIntegrator, u0 = integ.prob.u0; kwargs...) =
-    _locked(() -> _reinit_unlocked(integ, u0; kwargs...))
+SciMLBase.reinit!(integ::PETScIntegrator; kwargs...) =
+    _locked(() -> _reinit_unlocked(integ, integ.prob.u0, false; kwargs...))
+SciMLBase.reinit!(integ::PETScIntegrator, u0; kwargs...) =
+    _locked(() -> _reinit_unlocked(integ, u0, true; kwargs...))
 
 @static if isdefined(SciMLBase, :has_reinit)
     SciMLBase.has_reinit(::PETScIntegrator) = true
@@ -10254,6 +10325,7 @@ function _step_unlocked(integ::PETScIntegrator, outer = nothing)
                 ), ctx,
             )
             ctx.unstable_hit = true
+            _unstable_check_hit!(ctx, integ.tdir * integ.t)
         end
     end
     if !_everywhere(ctx.comm, all(isfinite, integ.u)) || integ.tdir * integ.t >= h.tf - tol ||
