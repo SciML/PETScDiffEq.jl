@@ -812,11 +812,25 @@ SciMLBase.alg_order(alg::TSRK) = _order(_RK_ORDER, "TSRK", alg.subtype)
 SciMLBase.alg_order(alg::TSRosW) = _order(_ROSW_ORDER, "TSRosW", alg.subtype)
 SciMLBase.alg_order(alg::TSARKIMEX) = _arkimex_order(alg.subtype)
 SciMLBase.alg_order(alg::TSMPRK) = _order(_MPRK_ORDER, "TSMPRK", alg.subtype)
-SciMLBase.alg_order(alg::TSIRK) = 2 * alg.nstages
+SciMLBase.alg_order(alg::TSIRK) =
+    2 * something(_option_parse(Int, alg.petsc_options, "ts_irk_nstages"), alg.nstages)
 SciMLBase.alg_order(alg::TSBasicSymplectic) = parse(Int, alg.subtype)
 SciMLBase.alg_order(::TSAlpha2) = 2
-SciMLBase.alg_order(alg::TSImplicit) = _implicit_order(alg.subtype, alg.theta, alg.order)
-SciMLBase.alg_order(alg::TSDAE) = _implicit_order(alg.subtype, nothing, alg.order)
+SciMLBase.alg_order(alg::TSImplicit) = _option_order(alg, alg.theta)
+SciMLBase.alg_order(alg::TSDAE) = _option_order(alg, nothing)
+
+# The options are read after the keywords, so a theta or BDF order they set is the one run.
+function _option_order(alg, theta)
+    set_theta = _option_parse(Float64, alg.petsc_options, "ts_theta_theta")
+    set_order = _option_parse(Int, alg.petsc_options, "ts_bdf_order")
+    return _implicit_order(
+        alg.subtype, set_theta === nothing ? theta : set_theta,
+        set_order === nothing ? alg.order : set_order,
+    )
+end
+
+_option_parse(T, opts, name) =
+    (v = _option_value(opts, name); v === nothing ? nothing : tryparse(T, v))
 
 # The subtype comes from the options, with PETSc's default when they do not set it.
 function SciMLBase.alg_order(alg::TSGeneric)

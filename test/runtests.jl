@@ -13638,6 +13638,14 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
         @test SciMLBase.alg_order(PETScDiffEq.TSImplicit("bdf")) == 2
         @test SciMLBase.alg_order(PETScDiffEq.TSImplicit("bdf"; order = 4)) == 4
         @test SciMLBase.alg_order(PETScDiffEq.TSDAE("bdf"; order = 3)) == 3
+        # The options are read after the keywords, so the order they set is the one run.
+        @test SciMLBase.alg_order(PETScDiffEq.TSDAE("theta", ["-ts_theta_theta", "1.0"])) == 1
+        @test SciMLBase.alg_order(PETScDiffEq.TSImplicit("theta", 0.5, ["-ts_theta_theta=1"])) == 1
+        @test SciMLBase.alg_order(PETScDiffEq.TSImplicit("bdf", ["-ts_bdf_order", "5"])) == 5
+        @test SciMLBase.alg_order(
+            PETScDiffEq.TSImplicit("bdf", ["-ts_bdf_order", "4"]; order = 3),
+        ) == 4
+        @test SciMLBase.alg_order(PETScDiffEq.TSIRK(1, ["-ts_irk_nstages", "3"])) == 6
         @test_throws ArgumentError SciMLBase.alg_order(PETScDiffEq.TSRK("9zz"))
         prob = SciMLBase.ODEProblem(decay!, [1.0], (0.0, 1.0))
         for alg in (
