@@ -657,6 +657,30 @@ const METHODS = (
         )
     end
 
+    @testset "reinit! of a DAE from u0 on one rank and its copy on the others" begin
+        residual!(r, du, u, p, t) =
+            (r[1] = du[1] - (2t - 1.5); r[2] = u[2] - 2u[1]; nothing)
+        function jac!(J, du, u, p, gamma, t)
+            J[1, 2rank + 1], J[2, 2rank + 1], J[2, 2rank + 2] = gamma, -2, 1
+            return nothing
+        end
+        proto = sparse([1, 2, 2], 2rank .+ [1, 1, 2], ones(3), 2, 2nranks)
+        fn = DAEFunction(residual!; jac = jac!, jac_prototype = proto)
+        prob = DAEProblem(fn, [-1.5, -3.0], zeros(2), (0.0, 1.0))
+        alg = TSDAE("beuler", ["-ksp_type", "preonly"]; comm)
+        # At t = 1 the state is back at u0, so only the time tells the two starts apart.
+        for (t0, du, final) in ((1.0, [0.5, 1.0], [2.0, 4.0]), (0.0, [-1.5, -3.0], [0.0, 0.0]))
+            integ = SciMLBase.init(prob, alg; dt = 0.5, adaptive = false)
+            SciMLBase.solve!(integ)
+            u0 = integ.prob.u0
+            @test integ.u == u0
+            SciMLBase.reinit!(integ, rank == 0 ? u0 : copy(u0); t0, tf = t0 + 1)
+            @test SciMLBase.get_du(integ) ≈ du
+            @test SciMLBase.solve!(integ).retcode == ReturnCode.Success
+            @test maximum(abs, integ.u - final) <= 1.0e-8
+        end
+    end
+
     @testset "SplitODEProblem with an explicit f2" begin
         decay!(du, u, p, t) = (du .= -u; nothing)
         split(idx, f; jac) = SplitODEProblem(heat_function(f, idx; jac), decay!, heat0(idx), SPAN)

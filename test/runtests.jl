@@ -2312,6 +2312,79 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
     end
 
     @testset "reinit!" begin
+        @testset "a DAE given a state goes on from the derivative it holds" begin
+            local residual!(r, du, u, p, t) = (r[1] = du[1] - t; r[2] = u[2] - 2u[1]; nothing)
+            local dae = SciMLBase.DAEProblem(
+                residual!, [0.0, 0.0], [0.0, 0.0], (0.0, 1.0); differential_vars = [true, false],
+            )
+            for alg in (PETScDiffEq.TSDAE("beuler"), PETScDiffEq.TSDAE("bdf"))
+                local integ = SciMLBase.init(
+                    dae, alg; dt = 0.5, adaptive = false, initializealg = SciMLBase.CheckInit(),
+                )
+                SciMLBase.solve!(integ)
+                SciMLBase.reinit!(integ, copy(integ.u); t0 = 1.0, tf = 2.0)
+                local sol = SciMLBase.solve!(integ)
+                @test sol.retcode == SciMLBase.ReturnCode.Success
+                @test sol.u[end][2] == 2 * sol.u[end][1]
+                # Without a state it starts from the problem's du0, as OrdinaryDiffEq does.
+                @test_throws SciMLBase.CheckInitFailureError SciMLBase.reinit!(
+                    integ; t0 = 1.0, tf = 2.0,
+                )
+            end
+        end
+        @testset "a DAE restarts from the derivative of the start it is given" begin
+            local slope!(rate) = (r, du, u, p, t) ->
+            (r[1] = du[1] - rate(p, t); r[2] = u[2] - 2u[1]; nothing)
+            local function ended(alg, rate, du0; kw...)
+                local prob = SciMLBase.DAEProblem(slope!(rate), du0, zeros(2), (0.0, 1.0), 1.0)
+                local integ = SciMLBase.init(prob, alg; dt = 0.5, adaptive = false, kw...)
+                SciMLBase.solve!(integ)
+                return integ
+            end
+            local ok = SciMLBase.ReturnCode.Success
+            for alg in (PETScDiffEq.TSDAE("beuler"), PETScDiffEq.TSDAE("bdf"))
+                for reinit_dae in (true, false)
+                    local integ = ended(alg, *, zeros(2))
+                    local final = copy(integ.u)
+                    SciMLBase.reinit!(integ, copy(integ.prob.u0); reinit_dae)
+                    @test SciMLBase.get_du(integ) == [0.0, 0.0]
+                    @test SciMLBase.solve!(integ).retcode == ok
+                    @test integ.u ≈ final
+                end
+                local integ = ended(alg, *, zeros(2))
+                local final = copy(integ.u)
+                integ.p = 0.0
+                SciMLBase.reinit!(integ, copy(integ.u); t0 = 1.0, tf = 2.0)
+                @test SciMLBase.get_du(integ) == [0.0, 0.0]
+                @test SciMLBase.solve!(integ).retcode == ok
+                @test integ.u ≈ final
+            end
+
+            # The state is back at u0 at t = 1, where du[1] is 0.5 and not du0's -1.5.
+            local beuler = PETScDiffEq.TSDAE("beuler")
+            local back() = ended(beuler, (p, t) -> 2t - 1.5, [-1.5, -3.0])
+            for same in (identity, copy)
+                local integ = back()
+                @test integ.u == integ.prob.u0
+                SciMLBase.reinit!(integ, same(integ.prob.u0); t0 = 1.0, tf = 2.0)
+                @test SciMLBase.get_du(integ) ≈ [0.5, 1.0]
+                @test SciMLBase.solve!(integ).retcode == ok
+                @test integ.u ≈ [2.0, 4.0]
+            end
+            @test_throws SciMLBase.CheckInitFailureError SciMLBase.reinit!(
+                back(); t0 = 1.0, tf = 2.0,
+            )
+
+            # `erase_sol = false` sets up a new TS, where the default reuses the old one.
+            for erase_sol in (true, false)
+                local integ = ended(beuler, (p, t) -> t / 3, zeros(Float32, 2); abstol = 1.0e-10)
+                SciMLBase.reinit!(integ, copy(integ.u); t0 = 1.0, tf = 2.0, erase_sol)
+                local du = SciMLBase.get_du(integ)
+                @test eltype(du) == Float64
+                @test abs(du[1] - 1 / 3) <= 1.0e-10
+                @test SciMLBase.solve!(integ).retcode == ok
+            end
+        end
         @testset "the new start is written into the arrays the integrator holds" begin
             for u0 in ([1.0, 2.0], [1.0 2.0; 3.0 4.0])
                 prob = SciMLBase.ODEProblem(decay!, u0, (0.0, 1.0))

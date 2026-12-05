@@ -9742,7 +9742,7 @@ end
 _refill(old, new) = typeof(old) === typeof(new) && size(old) == size(new) ? copyto!(old, new) : new
 
 function _reinit_unlocked(
-        integ::PETScIntegrator, u0 = integ.prob.u0;
+        integ::PETScIntegrator, u0, given::Bool;
         reset_dt = nothing, reinit_cache = true,
         t0 = integ.prob.tspan[1], tf = integ.prob.tspan[2],
         erase_sol = true, saveat = nothing, tstops = integ.tstops_cache,
@@ -9771,6 +9771,11 @@ function _reinit_unlocked(
         integ.prob; u0 = _retype(integ.prob.u0, u0), tspan = _retype(integ.prob.tspan, (t0, tf)),
         p = integ.p,
     )
+    if prob isa SciMLBase.DAEProblem &&
+            _everywhere(old.ctx.comm, given && _starts_at_end(old.ctx, prob, integ.tdir))
+        du0 = _integ_state(old.ctx, integ.tdir .* old.ctx.fend, identity)
+        prob = SciMLBase.remake(prob; du0)
+    end
     written = getfield(integ.opts, :written)
     # No setter sees a tolerance vector written in place, so compare it with the one set up.
     moved = filter(
@@ -9885,6 +9890,10 @@ end
 _retype(old, new) = !(eltype(old) <: Union{AbstractFloat, Complex}) ? new :
     new isa AbstractArray ? _partition(new, new, eltype(old)) : eltype(old).(new)
 
+# Whether the derivative `ctx` holds is the one at the start of `prob`.
+_starts_at_end(ctx, prob, tdir) = ctx.fend !== nothing && !ctx.pdirty &&
+    tdir * oftype(ctx.end_s, prob.tspan[1]) == ctx.end_s && _same_entries(prob.u0, ctx.end_u)
+
 # `f` keeps seeing the problem's shape and array type, so another is read in linear order.
 function _in_shape(old, new)
     new isa AbstractArray || return new
@@ -9901,8 +9910,10 @@ function _in_shape(old, new)
     return retype ? _partition(old, new, T) : reshape(new, size(old))
 end
 
-SciMLBase.reinit!(integ::PETScIntegrator, u0 = integ.prob.u0; kwargs...) =
-    _locked(() -> _reinit_unlocked(integ, u0; kwargs...))
+SciMLBase.reinit!(integ::PETScIntegrator; kwargs...) =
+    _locked(() -> _reinit_unlocked(integ, integ.prob.u0, false; kwargs...))
+SciMLBase.reinit!(integ::PETScIntegrator, u0; kwargs...) =
+    _locked(() -> _reinit_unlocked(integ, u0, true; kwargs...))
 
 @static if isdefined(SciMLBase, :has_reinit)
     SciMLBase.has_reinit(::PETScIntegrator) = true
