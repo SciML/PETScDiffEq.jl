@@ -4071,9 +4071,9 @@ end
 _wraps_functions(prob) =
     prob.u0 isa Vector{Float64} && prob.tspan isa Tuple{Float64, Float64} &&
     prob.f isa Union{
-        SciMLBase.ODEFunction{IIP, SciMLBase.AutoSpecialize} where {IIP},
-        SciMLBase.DAEFunction{IIP, SciMLBase.AutoSpecialize} where {IIP},
-    }
+    SciMLBase.ODEFunction{IIP, SciMLBase.AutoSpecialize} where {IIP},
+    SciMLBase.DAEFunction{IIP, SciMLBase.AutoSpecialize} where {IIP},
+}
 
 _wrapped_jac(j, ::P) where {P} = FunctionWrappers.FunctionWrapper{
     Nothing, Tuple{Matrix{Float64}, Vector{Float64}, P, Float64},
