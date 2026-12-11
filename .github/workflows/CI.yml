@@ -95,10 +95,22 @@ jobs:
             os: macos-latest
             arch: aarch64
             group: Core
+            part: 1/2
+          - version: '1.10'
+            os: macos-latest
+            arch: aarch64
+            group: Core
+            part: 2/2
           - version: '1'
             os: macos-latest
             arch: aarch64
             group: Core
+            part: 1/2
+          - version: '1'
+            os: macos-latest
+            arch: aarch64
+            group: Core
+            part: 2/2
     steps:
       - uses: actions/checkout@v7
       - name: Install 32-bit runtime libraries (i386)
