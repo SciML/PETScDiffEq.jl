@@ -4100,6 +4100,14 @@ function _fixed_f(prob::SciMLBase.DAEProblem)
     return FixedF{Tuple{V, V, V, typeof(prob.p), Float64}}(f, f)
 end
 
+# The solver calls an out-of-place `f` in place, as any other.
+function _fixed_f(prob::SciMLBase.ODEProblem)
+    SciMLBase.isinplace(prob) && return nothing
+    V, f = Vector{Float64}, prob.f.f
+    return FixedF{Tuple{V, V, typeof(prob.p), Float64}}(_as_inplace(f, false), f)
+end
+_as_inplace(w::FixedF, iip::Bool) = w
+
 # Integrators and initialization hooks are handed the problem, so those solves keep it.
 function _with_fixed_f(prob, alg; kwargs...)
     _wraps_functions(prob) && !_distributed(alg) && _alg_dm(alg) === nothing &&

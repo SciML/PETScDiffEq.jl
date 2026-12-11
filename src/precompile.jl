@@ -13,6 +13,7 @@ function _wl_stiff!(du, u, p, t)
     return nothing
 end
 
+_wl_oop(u, p, t) = -u
 _wl_cost!(out, u, p, t, i) = (out .= u; nothing)
 _wl_residual!(r, du, u, p, t) = (r .= du .+ u; nothing)
 _wl_cond(u, t, integ) = u[1] - 0.75
@@ -51,6 +52,11 @@ function _run_workload()
         SciMLBase.solve(prob, TSRK(); abstol = 1.0e-8, reltol = 1.0e-8)
         SciMLBase.solve(prob, TSRK("4"); dt = 0.1, saveat = 0.5)
         SciMLBase.solve(pprob, TSRK())
+        for p in (SciMLBase.NullParameters(), [1.0])
+            oop = SciMLBase.ODEProblem(_wl_oop, u0, tspan, p)
+            SciMLBase.solve(oop, TSRK())
+            SciMLBase.solve(oop, TSRosW())
+        end
         SciMLBase.solve(pprob, TSRosW())
         SciMLBase.solve(pprob, TSImplicit("bdf"))
         # Most problems carry no parameters, which specializes differently from pprob.
