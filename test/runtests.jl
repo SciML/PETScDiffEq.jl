@@ -212,6 +212,27 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
         end
     end
 
+    @testset "Implicit solves with Float32 static states" begin
+        tspan = (0.0f0, 1.0f0)
+        u0 = Float32[1, -2, 3, -4]
+        decay(u, p, t) = -u
+        reference = SciMLBase.ODEProblem(decay!, u0, tspan)
+        probs = (
+            SciMLBase.ODEProblem(decay, SVector{4}(u0), tspan),
+            SciMLBase.ODEProblem(decay!, MVector{4}(u0), tspan),
+            SciMLBase.ODEProblem(decay, SMatrix{2, 2}(u0), tspan),
+        )
+        for alg in (PETScDiffEq.TSImplicit("bdf"), PETScDiffEq.TSRosW())
+            ref = SciMLBase.solve(reference, alg)
+            @test ref.retcode == SciMLBase.ReturnCode.Success
+            for prob in probs
+                sol = SciMLBase.solve(prob, alg)
+                @test sol.retcode == SciMLBase.ReturnCode.Success
+                @test vec(sol.u[end]) ≈ ref.u[end]
+            end
+        end
+    end
+
     @testset "TSRosW convergence order" begin
         prob = SciMLBase.ODEProblem(decay!, [1.0], (0.0, 1.0))
         exact = exp(-1.0)

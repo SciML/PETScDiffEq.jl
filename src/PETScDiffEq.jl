@@ -7429,8 +7429,8 @@ end
 
 const _NORM_FLOOR = sqrt(floatmin(Float32))
 
-_maxabs(u, ::Nothing) = maximum(abs, u; init = 0.0f0)
-_maxabs(u, comm::MPI.Comm) = MPI.Allreduce(maximum(abs, u; init = 0.0f0), max, comm)
+_maxabs(u, ::Nothing) = mapreduce(abs, max, u; init = 0.0f0)
+_maxabs(u, comm::MPI.Comm) = MPI.Allreduce(_maxabs(u, nothing), max, comm)
 
 _tiny(u, comm) = 0 < _maxabs(u, comm) < _NORM_FLOOR
 
