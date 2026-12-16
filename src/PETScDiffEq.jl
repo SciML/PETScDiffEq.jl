@@ -9863,18 +9863,22 @@ function _reinit_unlocked(
                 "integrator with `init` for the other direction",
         ),
     )
+    u0 = _retype(integ.prob.u0, _in_shape(integ.prob.u0, u0))
+    p = integ.p
+    if reinit_dae && SciMLBase.has_initializeprob(integ.prob.f)
+        u0, p = SciMLBase.late_binding_update_u0_p(integ.prob, u0, missing, t0, u0, p)
+    end
     tstops, d_discontinuities = _times(R, tstops), _times(R, d_discontinuities)
-    u0 = _in_shape(integ.prob.u0, u0)
     old = integ.h
     dt = reset_dt === false ? _proposed_dt_unlocked(integ) : nothing
+    lazy_initialization = reinit_dae ? nothing : true
     prob = SciMLBase.remake(
-        integ.prob; u0 = _retype(integ.prob.u0, u0), tspan = _retype(integ.prob.tspan, (t0, tf)),
-        p = integ.p,
+        integ.prob; u0, p, tspan = _retype(integ.prob.tspan, (t0, tf)), lazy_initialization,
     )
     if prob isa SciMLBase.DAEProblem &&
             _everywhere(old.ctx.comm, given && _starts_at_end(old.ctx, prob, integ.tdir))
         du0 = _integ_state(old.ctx, integ.tdir .* old.ctx.fend, identity)
-        prob = SciMLBase.remake(prob; du0)
+        prob = SciMLBase.remake(prob; du0, lazy_initialization)
     end
     written = getfield(integ.opts, :written)
     # No setter sees a tolerance vector written in place, so compare it with the one set up.
@@ -9946,7 +9950,7 @@ function _reinit_unlocked(
     reused || _destroy!(old)
     h.ctx.kept = 0
     h.ctx.loose = 0
-    if _overrides(get(setup_kwargs, :initializealg, DiffEqBase.DefaultInit()), prob.f)
+    if p !== integ.p || _overrides(get(setup_kwargs, :initializealg, DiffEqBase.DefaultInit()), prob.f)
         setfield!(integ, :p, convert(fieldtype(typeof(integ), :p), h.ctx.p))
         integ.prob = _with_p(integ.prob, integ.p)
     end

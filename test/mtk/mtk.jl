@@ -35,6 +35,35 @@ const X_END, Y_END = 0.38425119502492877, -0.9232285844371989
     end
 end
 
+@testset "reinit! updates Initial parameters before initialization" begin
+    @parameters a = 1.5 b = 1.0
+    @variables x(t) = 1.0 y(t) = 1.0
+    @mtkcompile sys = System([D(x) ~ a * x - b * x * y, D(y) ~ -y + x * y], t)
+    prob = ODEProblem(sys, [], (0.0, 1.0))
+    alg = TSRK("5dp")
+    integ = init(prob, alg; saveat = 0.25, TOL...)
+    solve!(integ)
+    reinit!(integ, [2.0, 3.0])
+    @test integ.u == [2.0, 3.0]
+    @test integ.ps[Initial(y)] == 2.0
+    sol = solve!(integ)
+    fresh = solve(ODEProblem(sys, [y => 2.0, x => 3.0], prob.tspan), alg; saveat = 0.25, TOL...)
+    @test sol.retcode == fresh.retcode == ReturnCode.Success
+    @test sol.t == fresh.t
+    @test sol.u ≈ fresh.u rtol = 1.0e-7
+    reinit!(integ)
+    @test integ.u == [1.0, 1.0]
+    @test integ.ps[Initial(y)] == 1.0
+    reinit!(integ, [2.0, 3.0]; t0 = 0.25, reinit_dae = false, reset_dt = true)
+    @test integ.t == 0.25
+    @test integ.u == [2.0, 3.0]
+    @test integ.ps[Initial(y)] == 1.0
+    integ = init(prob, alg; initializealg = SciMLBase.NoInit(), TOL...)
+    reinit!(integ, [2.0, 3.0])
+    @test integ.u == [2.0, 3.0]
+    @test integ.ps[Initial(y)] == 2.0
+end
+
 @testset "a kept solve runs the new problem's initialization" begin
     @variables a(t) b(t)
     @parameters total k = 1.0
