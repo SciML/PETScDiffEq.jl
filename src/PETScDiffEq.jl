@@ -4383,11 +4383,22 @@ function _writevec!(pl, v, src)
 end
 
 # A Vec lent to a callback, without `PETSc.VecPtr`'s allocation and communicator query.
-struct _Lent{L} <: LibPETSc.AbstractPetscVec{L}
-    ptr::LibPETSc.CVec
-end
+@static if PETScCompat.V06
+    struct _Lent{L, T} <: LibPETSc.AbstractPetscVec{L, T}
+        ptr::LibPETSc.CVec
+        age::Int
+        own::Bool
+    end
 
-_lent(::L, ptr::LibPETSc.CVec) where {L} = _Lent{L}(ptr)
+    _lent(pl::L, ptr::LibPETSc.CVec) where {L} =
+        _Lent{L, PETSc.scalartype(pl)}(ptr, pl.age, false)
+else
+    struct _Lent{L} <: LibPETSc.AbstractPetscVec{L}
+        ptr::LibPETSc.CVec
+    end
+
+    _lent(::L, ptr::LibPETSc.CVec) where {L} = _Lent{L}(ptr)
+end
 
 for pl in PETSc.petsclibs
     L, lib, T, I = typeof(pl), pl.petsc_library, PETSc.scalartype(pl), PETSc.inttype(pl)
