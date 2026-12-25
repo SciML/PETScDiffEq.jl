@@ -6,7 +6,7 @@ using SciMLBase: ODEProblem, ODEFunction, DAEProblem, DAEFunction, SplitODEProbl
     SecondOrderODEProblem, DynamicalODEProblem, DynamicalODEFunction, DiscreteCallback,
     ContinuousCallback, ReturnCode, init, solve, solve!, step!, get_du, terminate!
 
-include(joinpath(@__DIR__, "..", "dmcompat.jl"))
+Base.include(@__MODULE__, joinpath(@__DIR__, "..", "dmcompat.jl"))
 
 MPI.Init()
 const comm = MPI.COMM_WORLD

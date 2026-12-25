@@ -2,7 +2,7 @@ using MPI, PETScDiffEq, SciMLBase, SparseArrays, Test
 using PETScDiffEq: PETSc, LibPETSc, PETScCompat, PETScAdjoint, AutoForwardDiff, reshape_local_array
 using SciMLBase: ODEProblem, ODEFunction, SplitODEProblem, solve
 
-include(joinpath(@__DIR__, "..", "dmcompat.jl"))
+Base.include(@__MODULE__, joinpath(@__DIR__, "..", "dmcompat.jl"))
 
 MPI.Init()
 const comm = MPI.COMM_WORLD

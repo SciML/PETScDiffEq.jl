@@ -3,7 +3,7 @@ using PETScDiffEq: PETSc, LibPETSc, PETScCompat, AutoFiniteDiff, AutoForwardDiff
 using SciMLBase: SecondOrderODEProblem, DynamicalODEProblem, DynamicalODEFunction, ReturnCode,
     DiscreteCallback, ContinuousCallback, solve, step!, solve!, set_u!, reinit!, get_du
 
-include(joinpath(@__DIR__, "..", "dmcompat.jl"))
+Base.include(@__MODULE__, joinpath(@__DIR__, "..", "dmcompat.jl"))
 
 MPI.Init()
 const comm = MPI.COMM_WORLD
