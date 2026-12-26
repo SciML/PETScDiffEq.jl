@@ -3849,8 +3849,6 @@ function _setblock!(ctx, A, n)
     )
 end
 
-_stored(A::SparseMatrixCSC, i, j) = any(==(i), @view A.rowval[A.colptr[j]:(A.colptr[j + 1] - 1)])
-
 # The broadcast below would spread a number, or a one-entry array, over the whole state.
 function _checked_rhs(r, n)
     r isa AbstractArray && length(r) == n && return r
