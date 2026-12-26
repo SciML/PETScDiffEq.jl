@@ -17294,11 +17294,8 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
         if Sys.WORD_SIZE == 64 && !Sys.iswindows()
             dir = joinpath(@__DIR__, "mpi")
             julia = Base.julia_cmd()
-            root = dirname(@__DIR__)
-            # Pkg.test leaves the stdlib out of the load path.
-            setup = "push!(LOAD_PATH, \"@stdlib\"); using Pkg; " *
-                "Pkg.develop(path = $(repr(root))); Pkg.instantiate()"
-            run(`$julia --project=$dir -e $setup`)
+            # Use the same resolved MPI and PETSc in the launcher and every rank.
+            project = Base.active_project()
             # Two launches keep each under the hour below on slow runners. exit.jl leaves
             # integrators alive for the exit hooks, so it runs last in its launch.
             launches = (
@@ -17308,13 +17305,13 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             )
             function rank_commands(np)
                 cmds = [
-                    `$julia --threads=$threads --project=$dir $(joinpath(dir, "all.jl")) $scripts`
+                    `$julia --threads=$threads --project=$project $(joinpath(dir, "all.jl")) $scripts`
                         for (threads, scripts) in launches
                 ]
                 if np == 2
                     prepend!(
                         cmds, [
-                            `$julia --threads=1 --project=$dir $(joinpath(dir, script))`
+                            `$julia --threads=1 --project=$project $(joinpath(dir, script))`
                                 for script in ("cold_start.jl", "cold_adjoint.jl")
                         ]
                     )
