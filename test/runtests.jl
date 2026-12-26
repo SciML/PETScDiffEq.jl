@@ -12,6 +12,8 @@ using RecipesBase: RecipesBase
 using StaticArrays: SVector, MVector, SMatrix
 using Test
 
+include(joinpath(@__DIR__, "dmcompat.jl"))
+
 RecipesBase.is_key_supported(::Symbol) = true
 
 mutable struct ScaledResidual
@@ -8323,7 +8325,7 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
 
         PETSc, LibPETSc = PETScDiffEq.PETSc, PETScDiffEq.LibPETSc
         pl = PETSc.getlib(; PetscScalar = Float64)
-        da = PETSc.DMDA(pl, MPI.COMM_SELF, (LibPETSc.DM_BOUNDARY_GHOSTED,), (5,), 1, 1)
+        da = test_dmda(pl, MPI.COMM_SELF, (LibPETSc.DM_BOUNDARY_GHOSTED,), (5,), 1, 1)
         function spread!(du, u, da, t)
             U, D = PETScDiffEq.reshape_local_array(u, da), PETScDiffEq.reshape_local_array(du, da)
             for i in axes(D, 2)
@@ -9091,7 +9093,7 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
         PETScDiffEq.PETScCompat.isinitialized(pl) || PETSc.initialize(pl)
         ghosted = LibPETSc.DM_BOUNDARY_GHOSTED
         # One rank numbers the grid naturally, dofs innermost.
-        da2 = PETSc.DMDA(
+        da2 = test_dmda(
             pl, MPI.COMM_SELF, (ghosted, ghosted), (5, 4), 2, 1, LibPETSc.DMDA_STENCIL_STAR,
         )
         J = LibPETSc.DMCreateMatrix(pl, da2)
@@ -9143,7 +9145,7 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
 
         N = 15
         dx = 1 / (N + 1)
-        da = PETSc.DMDA(pl, MPI.COMM_SELF, (ghosted,), (N,), 1, 1)
+        da = test_dmda(pl, MPI.COMM_SELF, (ghosted,), (N,), 1, 1)
         function heat_dm!(du, u, da, t)
             U = PETScDiffEq.reshape_local_array(u, da)
             D = PETScDiffEq.reshape_local_array(du, da)
@@ -9299,7 +9301,7 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             ), x0, (0.0, 0.1), grid,
         )
         bdf = PETScDiffEq.TSImplicit("bdf"; dm = da)
-        wide = PETSc.DMDA(pl, MPI.COMM_SELF, (ghosted,), (400,), 1, 1)
+        wide = test_dmda(pl, MPI.COMM_SELF, (ghosted,), (400,), 1, 1)
         for init in (DiffEqBase.BrownFullBasicInit(), DiffEqBase.ShampineCollocationInit())
             empty!(seen)
             with_jac = SciMLBase.init(
@@ -9381,7 +9383,7 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
         )
         # PETSc colours a periodic grid of 15 points with 6 colours and one of 16 not at all.
         for (N, edge) in ((15, periodic), (16, periodic), (15, ghosted)), make in (bdf, rosw)
-            da = PETSc.DMDA(pl, MPI.COMM_SELF, (edge,), (N,), 2, 1)
+            da = test_dmda(pl, MPI.COMM_SELF, (edge,), (N,), 2, 1)
             hand = SciMLBase.solve(line(da; jac = line_jac!), make(da); tol...)
             got = SciMLBase.solve(line(da), make(da; autodiff = forward()); tol...)
             @test got.retcode == SciMLBase.ReturnCode.Success
@@ -9405,7 +9407,7 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
         end
         irk(; kw...) = PETScDiffEq.TSIRK(2; kw...)
         for edge in (periodic, ghosted)
-            da = PETSc.DMDA(pl, MPI.COMM_SELF, (edge,), (15,), 2, 1)
+            da = test_dmda(pl, MPI.COMM_SELF, (edge,), (15,), 2, 1)
             hand = SciMLBase.solve(line(da; jac = line_jac!), irk(; dm = da); dt = 1.0e-3)
             got = SciMLBase.solve(line(da), irk(; dm = da); dt = 1.0e-3)
             plain = SciMLBase.solve(
@@ -9416,7 +9418,7 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             @test got.u == hand.u == plain.u
             PETScDiffEq.PETScCompat.destroy!(da)
         end
-        da = PETSc.DMDA(pl, MPI.COMM_SELF, (periodic,), (15,), 2, 1)
+        da = test_dmda(pl, MPI.COMM_SELF, (periodic,), (15,), 2, 1)
         hand = SciMLBase.solve(line(da; jac = line_jac!), bdf(da); tol...)
         coloured = SciMLBase.solve(line(da), bdf(da); tol...)
         @test coloured.stats.nf == hand.stats.nf + 6 * hand.stats.njacs
@@ -9469,7 +9471,7 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
                 ), make in (bdf, rosw)
 
             dims[] = size
-            box = PETSc.DMDA(pl, MPI.COMM_SELF, edges, size, 2, 1, LibPETSc.DMDA_STENCIL_BOX)
+            box = test_dmda(pl, MPI.COMM_SELF, edges, size, 2, 1, LibPETSc.DMDA_STENCIL_BOX)
             grid(; kw...) = SciMLBase.ODEProblem(
                 SciMLBase.ODEFunction(grid!; kw...), start(2 * prod(size)), (0.0, 0.1), box,
             )
@@ -9489,7 +9491,7 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
         end
         # There PETSc's finite differences get the matrix's own colouring, in the solve and in
         # DAE initialization. One linear solve with the Jacobian: measured 1.1e-9 off a `jac`'s.
-        torus = PETSc.DMDA(
+        torus = test_dmda(
             pl, MPI.COMM_SELF, (periodic, periodic), (8, 7), 2, 1, LibPETSc.DMDA_STENCIL_BOX,
         )
         on_torus(; kw...) = SciMLBase.ODEProblem(
@@ -9535,7 +9537,7 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
         @test_throws "only `AutoForwardDiff()` is carried through it" SciMLBase.solve(
             line(da), bdf(da; autodiff = zygote),
         )
-        stag = PETSc.DMStag(pl, MPI.COMM_SELF, (ghosted,), (4,), (1, 1), 1)
+        stag = test_dmstag(pl, MPI.COMM_SELF, (ghosted,), (4,), (1, 1), 1)
         @test_throws "only on a DMDA so far, not on a DM of type `stag`" SciMLBase.solve(
             SciMLBase.ODEProblem(line!, zeros(9), (0.0, 0.1), stag),
             PETScDiffEq.TSImplicit("bdf"; dm = stag, autodiff = forward()),
@@ -9557,7 +9559,7 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
         # One rank orders a 2 x 2 grid of faces and cells element by element, each element's
         # bottom face, left face and cell, the column past the end holding only left faces
         # and the row past the end only bottom ones.
-        plane = PETSc.DMStag(pl, MPI.COMM_SELF, (open_edge, open_edge), (2, 2), (0, 1, 1), 1)
+        plane = test_dmstag(pl, MPI.COMM_SELF, (open_edge, open_edge), (2, 2), (0, 1, 1), 1)
         index = collect(1.0:16.0)
         a = on_grid(index, plane)
         # PETSc.jl 0.5 gives a DMStag a type of its own, from which the array's type follows.
@@ -9611,7 +9613,7 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
         @test_throws "takes points `(loc, c, i)`" set_stencil_values!(J, (1, 1, 1), (1, 1, 1), 1.0)
         @test_throws "ghosted region" set_stencil_values!(J, (ELEM, 1, 1, 1), (ELEM, 1, 5, 1), 1.0)
         PETScDiffEq.PETScCompat.destroy!(J)
-        da = PETSc.DMDA(pl, MPI.COMM_SELF, (ghosted,), (4,), 1, 1)
+        da = test_dmda(pl, MPI.COMM_SELF, (ghosted,), (4,), 1, 1)
         J = LibPETSc.DMCreateMatrix(pl, da)
         @test_throws "is a point of a DMStag" set_stencil_values!(
             J, (ELEM, 1, 1), (ELEM, 1, 1), 1.0,
@@ -9623,7 +9625,7 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
         # the cells. One rank keeps the natural order, vertex then cell.
         N = 12
         h = 1 / N
-        line = PETSc.DMStag(pl, MPI.COMM_SELF, (ghosted,), (N,), (1, 1), 1)
+        line = test_dmstag(pl, MPI.COMM_SELF, (ghosted,), (N,), (1, 1), 1)
         function wave_dm!(du, u, dm, t)
             U, D = on_grid(u, dm), on_grid(du, dm)
             for i in axes(D, 1)
@@ -15759,7 +15761,7 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             pl = PETSc.getlib(; PetscScalar = Float64)
             N = 15
             dx = 1 / (N + 1)
-            da = PETSc.DMDA(pl, MPI.COMM_SELF, (LibPETSc.DM_BOUNDARY_GHOSTED,), (N,), 1, 1)
+            da = test_dmda(pl, MPI.COMM_SELF, (LibPETSc.DM_BOUNDARY_GHOSTED,), (N,), 1, 1)
             source(i) = i * dx * (1 - i * dx)
             function rd_dm!(du, u, p, t)
                 U, D = grid(u, da), grid(du, da)
@@ -15951,7 +15953,7 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
                 @test relerr(got, ref) < 1.0e-13
                 # PETSc has no colouring for a periodic grid of 16 points, so the pattern's is used.
                 M = 16
-                ring = PETSc.DMDA(pl, MPI.COMM_SELF, (LibPETSc.DM_BOUNDARY_PERIODIC,), (M,), 2, 1)
+                ring = test_dmda(pl, MPI.COMM_SELF, (LibPETSc.DM_BOUNDARY_PERIODIC,), (M,), 2, 1)
                 function ring_dm!(du, u, p, t)
                     U, D = grid(u, ring), grid(du, ring)
                     for i in 1:M
@@ -15988,7 +15990,7 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             @testset "what it refuses with a dm" begin
                 pl32 = PETSc.getlib(; PetscScalar = Float32)
                 PETScDiffEq.PETScCompat.isinitialized(pl32) || PETSc.initialize(pl32)
-                da32 = PETSc.DMDA(pl32, MPI.COMM_SELF, (LibPETSc.DM_BOUNDARY_GHOSTED,), (N,), 1, 1)
+                da32 = test_dmda(pl32, MPI.COMM_SELF, (LibPETSc.DM_BOUNDARY_GHOSTED,), (N,), 1, 1)
                 swing = SciMLBase.DynamicalODEProblem(
                     (dv, v, u, p, t) -> (dv .= -u; nothing), (du, v, u, p, t) -> (du .= v; nothing),
                     v0, v0, (0.0, 0.1),
@@ -16041,7 +16043,7 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
                 @test_throws "or pass `autodiff = AutoForwardDiff()` to the algorithm" dm_grad(
                     on_dm(; jac = nothing), cn(; dm = da),
                 )
-                stag = PETSc.DMStag(
+                stag = test_dmstag(
                     pl, MPI.COMM_SELF, (LibPETSc.DM_BOUNDARY_GHOSTED,), (7,), (1, 1), 1,
                 )
                 for built in (:jac, :paramjac)
@@ -17121,7 +17123,7 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
                 # SciMLBase 3.1 drops the `jac` as well, which is refused in other words.
                 @test_throws ArgumentError adjoint(PETScDiffEq.TSRK("4"; comm = world))
             end
-            line = PETScDiffEq.PETSc.DMDA(
+            line = test_dmda(
                 PETScDiffEq.PETSc.getlib(; PetscScalar = Float64), MPI.COMM_SELF,
                 (PETScDiffEq.LibPETSc.DM_BOUNDARY_NONE,), (10,), 1, 1,
             )

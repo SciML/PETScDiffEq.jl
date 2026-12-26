@@ -6,6 +6,8 @@ using SciMLBase: ODEProblem, ODEFunction, DAEProblem, DAEFunction, SplitODEProbl
     SecondOrderODEProblem, DynamicalODEProblem, DynamicalODEFunction, DiscreteCallback,
     ContinuousCallback, ReturnCode, init, solve, solve!, step!, get_du, terminate!
 
+Base.include(@__MODULE__, joinpath(@__DIR__, "..", "dmcompat.jl"))
+
 MPI.Init()
 const comm = MPI.COMM_WORLD
 const rank = MPI.Comm_rank(comm)
@@ -117,7 +119,7 @@ eigval(k) = -4 / dx^2 * sinpi(k * dx / 2)^2
 heat_exact(t) = exp(eigval(1) * t) .* sinpi.((1:N) .* dx) .+
     0.5 * exp(eigval(3) * t) .* sinpi.(3 .* (1:N) .* dx)
 
-line_da(c; kw...) = PETSc.DMDA(pl, c, (GHOSTED,), (N,), 1, 1; kw...)
+line_da(c; kw...) = test_dmda(pl, c, (GHOSTED,), (N,), 1, 1; kw...)
 const da = line_da(comm; points_per_proc = (LibPETSc.PetscInt.(counts),))
 
 function heat_dm!(du, u, da, t)
@@ -178,7 +180,7 @@ grid_exact(t) = vec(
     ],
 )
 
-grid_da(processors, ppp) = PETSc.DMDA(
+grid_da(processors, ppp) = test_dmda(
     pl, comm, (GHOSTED, GHOSTED), (NX, NY), 1, 1, LibPETSc.DMDA_STENCIL_STAR;
     processors, points_per_proc = ppp,
 )
@@ -251,7 +253,7 @@ const LEFT, RIGHT, ELEM = LibPETSc.DMSTAG_LEFT, LibPETSc.DMSTAG_RIGHT, LibPETSc.
 const DOWN, UP = LibPETSc.DMSTAG_DOWN, LibPETSc.DMSTAG_UP
 const NS = 17
 const hs = 1 / NS
-const stag = PETSc.DMStag(
+const stag = test_dmstag(
     pl, comm, (GHOSTED,), (NS,), (1, 1), 1; points_per_proc = (LibPETSc.PetscInt.(uneven(NS)),),
 )
 stag_points(dm) = axes(reshape_local_array(zeros(PETScDiffEq._dm_local_size(pl, dm)), dm))
@@ -728,7 +730,7 @@ end
     end
 
     @testset "an implicit solve on a periodic grid of any size" begin
-        ring = PETSc.DMDA(
+        ring = test_dmda(
             pl, comm, (LibPETSc.DM_BOUNDARY_PERIODIC,), (N,), 1, 1;
             points_per_proc = (LibPETSc.PetscInt.(counts),),
         )
@@ -817,7 +819,7 @@ end
         end
 
         # Two degrees of freedom give the DM's vectors a block size of two.
-        pair = PETSc.DMDA(
+        pair = test_dmda(
             pl, comm, (GHOSTED,), (N,), 2, 1; points_per_proc = (LibPETSc.PetscInt.(counts),),
         )
         function pair_dm!(du, u, da, t)
@@ -1485,7 +1487,7 @@ end
         end
 
         # Two degrees of freedom at a point, coupled.
-        two = PETSc.DMDA(
+        two = test_dmda(
             pl, comm, (GHOSTED,), (N,), 2, 1; points_per_proc = (LibPETSc.PetscInt.(counts),),
         )
         function two_dm!(a, v, u, da, t)
@@ -1715,7 +1717,7 @@ end
         )
         e = caught(() -> solve(prob, explicit(; dm = da)))
         @test refused_on_thrower(e, "belongs to PETSc's")
-        da32 = PETSc.DMDA(
+        da32 = test_dmda(
             PETSc.getlib(; PetscScalar = Float32), comm, (GHOSTED,), (N,), 1, 1;
             points_per_proc = (LibPETSc.PetscInt.(counts),),
         )
@@ -1921,7 +1923,7 @@ end
                 ((nranks, 1), LibPETSc.DMSTAG_STENCIL_BOX),
                 ((1, nranks), LibPETSc.DMSTAG_STENCIL_STAR),
             )
-            plane = PETSc.DMStag(
+            plane = test_dmstag(
                 pl, comm, (GHOSTED, GHOSTED), (QX, QY), (0, 1, 1), 1, stencil; processors,
             )
             span = (0.0, 0.05)
