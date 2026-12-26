@@ -10019,9 +10019,7 @@ SciMLBase.reinit!(integ::PETScIntegrator; kwargs...) =
 SciMLBase.reinit!(integ::PETScIntegrator, u0; kwargs...) =
     _locked(() -> _reinit_unlocked(integ, u0, true; kwargs...))
 
-@static if isdefined(SciMLBase, :has_reinit)
-    SciMLBase.has_reinit(::PETScIntegrator) = true
-end
+SciMLBase.has_reinit(::PETScIntegrator) = true
 
 function _finish!(integ::PETScIntegrator, retcode = nothing)
     integ.finished && return nothing

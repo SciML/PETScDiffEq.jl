@@ -2726,11 +2726,9 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             end
         end
 
-        if isdefined(SciMLBase, :has_reinit)
-            integ = SciMLBase.init(prob, PETScDiffEq.TSRK("5dp"); dt = 0.1)
-            @test SciMLBase.has_reinit(integ)
-            SciMLBase.terminate!(integ)
-        end
+        integ = SciMLBase.init(prob, PETScDiffEq.TSRK("5dp"); dt = 0.1)
+        @test SciMLBase.has_reinit(integ)
+        SciMLBase.terminate!(integ)
     end
 
     @testset "TSMPRK" begin
