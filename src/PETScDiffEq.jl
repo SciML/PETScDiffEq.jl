@@ -3618,9 +3618,6 @@ function _petsc_interpolate!(ctx, ts, s)
     return written ? ctx.work : nothing
 end
 
-_mass(ctx::TSContext{R, S}, i, j) where {R, S} =
-    ctx.M === nothing ? (i == j ? one(S) : zero(S)) : ctx.M[i, j]
-
 # A DAE jac is already PETSc's whole `shift * dG/du_dot + dG/du`.
 # An ODE's J is turned into `shift * M - J` by the callers.
 function _call_jac!(ctx, xdot_ptr, shift, t)
