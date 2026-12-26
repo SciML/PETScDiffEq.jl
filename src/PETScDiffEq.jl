@@ -5581,7 +5581,16 @@ _drops(key, value) = key in UNSUPPORTED_KWARGS ||
     key === :alias && _asks_alias(value)
 
 # `h.u` is untyped; a serial solve holds a PetscVec, which this hands on concretely typed.
-_with_u(f::F, h) where {F} = (u = h.u; u isa LibPETSc.PetscVec{typeof(h.petsclib)} ? f(u) : f(u))
+@static if PETScCompat.V06
+    function _with_u(f::F, h) where {F}
+        u = h.u
+        return u isa LibPETSc.PetscVec{typeof(h.petsclib), PETSc.scalartype(h.petsclib)} ?
+            f(u) : f(u)
+    end
+else
+    _with_u(f::F, h) where {F} =
+        (u = h.u; u isa LibPETSc.PetscVec{typeof(h.petsclib)} ? f(u) : f(u))
+end
 
 mutable struct TSHandles{CTX, L, R, S}
     ctx::CTX
