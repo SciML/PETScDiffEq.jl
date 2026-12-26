@@ -889,7 +889,6 @@ mutable struct TSContext{R, S, A, F, F2, JAC, JBUF, P, L, V}
         Nothing, Matrix{S}, LinearAlgebra.Diagonal{S, Vector{S}}, SparseMatrixCSC{S, Int},
     }
     dae::Bool
-    missing_diag::Vector{Int}
     W::Matrix{S}
     idx0::Vector{LibPETSc.PetscInt}
     row_ptr::Vector{LibPETSc.PetscInt}
@@ -6816,8 +6815,6 @@ function _setup_problem(
     end
     # A rank holds only its own rows of a sparse M split over a communicator.
     mass_slope = M !== nothing && (sparse_mass || _anywhere(comm, any(_zero_rows(M))))
-    missing_diag = uses_sparse_jac ?
-        [i for i in 1:n if !_stored(J0, i, i)] : Int[]
     m = alg isa TSAlpha2 ? nv : n
     W0 = has_jac && !uses_sparse_jac && !dm_jac ? zeros(S, m, m) : zeros(S, 0, 0)
     idx0 = has_jac && !uses_sparse_jac && !dm_jac ?
@@ -6875,7 +6872,7 @@ function _setup_problem(
     # Inferring these from abstract arguments leaves edges Julia re-verifies on every load.
     ctx = Base.inferencebarrier(TSContext)(
         petsclib, f1, f2, jac_fn, p,
-        similar(u0), copy(u0), similar(u0), similar(u0), M, is_dae, missing_diag, W0,
+        similar(u0), copy(u0), similar(u0), similar(u0), M, is_dae, W0,
         idx0,
         row_ptr, row_cols0, row_src, row_src2, row_buf, J0,
         R[], A[], A[], nothing, nothing,
