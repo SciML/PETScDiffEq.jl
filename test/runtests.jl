@@ -3306,11 +3306,20 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             # Everything the caller can reach holds the residual as it was given.
             c = ScaledResidual(1.0)
             seen = Any[]
-            see(x) = (push!(seen, x.f.f.k); nothing)
+            see(x) = (push!(seen, SciMLBase.unwrapped_f(x.f.f)); nothing)
             given = problem(c)
             sol = SciMLBase.solve(given, alg)
             see(sol.prob)
-            @test sol.prob.f === given.f
+            r = zeros(2)
+            sol.prob.f(r, zeros(2), ones(2), given.p, 0.0)
+            @test r == [1.0, 1.0]
+            @test SciMLBase.unwrapped_f(sol.prob.f.f) === c
+            concrete = sol.prob
+            @test SciMLBase.solve(concrete, alg).prob.f === concrete.f
+            let given = problem(SciMLBase.DAEFunction{true, SciMLBase.FullSpecialize}(c))
+                sol = SciMLBase.solve(given, alg)
+                @test sol.prob.f === given.f
+            end
             integ = SciMLBase.init(given, alg)
             see(integ)
             @test integ.f === integ.sol.prob.f
@@ -3331,7 +3340,22 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             hooked = SciMLBase.DAEFunction(c; initialization_data = data)
             see(SciMLBase.solve(problem(hooked), alg).prob)
             @test length(seen) >= n + 3
-            @test all(==(1.0), seen)
+            @test all(x -> x === c && x.k == 1.0, seen)
+            c.k = 2.0
+            see(sol.prob)
+            @test last(seen) === c && last(seen).k == 2.0
+            c.k = 1.0
+            other = ScaledResidual(2.0)
+            n = length(seen)
+            other_sol = SciMLBase.solve(
+                problem(other), alg; callback = cb, initializealg = SciMLBase.NoInit(),
+            )
+            see(other_sol.prob)
+            @test length(seen) > n + 3
+            @test all(x -> x === other && x.k == 2.0, seen[(n + 1):end])
+            other_sol.prob.f(r, zeros(2), ones(2), given.p, 0.0)
+            @test r == [2.0, 2.0]
+            @test other_sol.u[end][1] < sol.u[end][1]
             remade = SciMLBase.solve(SciMLBase.remake(sol.prob; p = (1.0, "a")), alg)
             @test remade.t == sol.t && remade.u == sol.u
             @test SciMLBase.solve(deepcopy(sol.prob), alg).u == sol.u
