@@ -1,0 +1,48 @@
+name: "Restore the Julia depot"
+description: >-
+  Restore a cached Julia depot. Nothing is saved here: the workflows do that in their last step, on main
+  only, because an entry saved by a pull request can only be restored by that same pull request.
+
+inputs:
+  name:
+    description: "Jobs that use the same name, Julia version and architecture share an entry."
+    required: true
+
+outputs:
+  cache-hit:
+    description: "'true' if there is already an entry for this commit."
+    value: ${{ steps.restore.outputs.cache-hit }}
+  key:
+    description: "The key to save under."
+    value: ${{ steps.key.outputs.key }}
+  paths:
+    description: "The paths to save."
+    value: ${{ steps.key.outputs.paths }}
+
+runs:
+  using: composite
+  steps:
+    - id: key
+      shell: julia --startup-file=no --color=yes {0}
+      env:
+        NAME: ${{ inputs.name }}
+        ON_MAIN: ${{ github.ref == 'refs/heads/main' }}
+      run: |
+        using Dates
+        # Precompile files made on one CPU type may be rejected on another, so each has its own entries.
+        prefix = "julia-depot;$(ENV["NAME"]);$(ENV["RUNNER_OS"]);$(Sys.ARCH);$(Sys.CPU_NAME);$VERSION;"
+        # Nothing removes old packages from the depot, so main starts from an empty one each week.
+        week = "$prefix$(firstdayofweek(Date(now(UTC))));"
+        restore_keys = ENV["ON_MAIN"] == "true" ? [week] : [week, prefix]
+        paths = joinpath.(first(DEPOT_PATH), ["artifacts", "packages", "compiled", "scratchspaces"])
+        open(ENV["GITHUB_OUTPUT"], "a") do io
+            println(io, "key=", week, ENV["GITHUB_SHA"])
+            println(io, "restore-keys<<EOF\n", join(restore_keys, '\n'), "\nEOF")
+            println(io, "paths<<EOF\n", join(paths, '\n'), "\nEOF")
+        end
+    - id: restore
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ steps.key.outputs.paths }}
+        key: ${{ steps.key.outputs.key }}
+        restore-keys: ${{ steps.key.outputs.restore-keys }}
