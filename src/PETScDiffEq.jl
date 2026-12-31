@@ -9892,7 +9892,7 @@ function _reinit_unlocked(
     # As in OrdinaryDiffEq, a fixed step made live keeps the step it has.
     get(setup_kwargs, :adaptive, true) === false && get(setup_kwargs, :dt, nothing) === nothing &&
         (setup_kwargs = merge(setup_kwargs, (dt = abs(_proposed_dt_unlocked(integ)),)))
-    # As in OrdinaryDiffEq, a new saveat keeps the save_start and save_end init worked out.
+    # A new saveat keeps the save_start and save_end flags the integrator is using.
     saveat === nothing || (
         setup_kwargs = merge(
             setup_kwargs, (saveat = saveat, save_start = old.save_start, save_end = old.save_end),

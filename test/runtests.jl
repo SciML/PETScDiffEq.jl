@@ -2594,16 +2594,17 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             @test SciMLBase.solve!(integ).t == [0.0, 0.5, 1.0]
             SciMLBase.reinit!(integ; saveat = 0.25)
             @test SciMLBase.solve!(integ).t == [0.0, 0.25, 0.5, 0.75, 1.0]
-            # OrdinaryDiffEq keeps the save flags init worked out.
-            for (kw, want) in (
-                    ((saveat = 0.5,), [0.0, 0.3, 1.0]),
-                    ((saveat = 0.5, save_start = false), [0.3, 1.0]),
-                    ((saveat = [0.5],), [0.3]),
+            # PETScDiffEq keeps the save flags init worked out. OrdinaryDiffEq can
+            # recompute its default save_end, so give the reference the endpoint policy.
+            for (kw, save_end, want) in (
+                    ((saveat = 0.5,), true, [0.0, 0.3, 1.0]),
+                    ((saveat = 0.5, save_start = false), true, [0.3, 1.0]),
+                    ((saveat = [0.5],), false, [0.3]),
                 )
                 integ = SciMLBase.init(prob, alg; kw...)
                 SciMLBase.reinit!(integ; saveat = [0.3])
                 @test SciMLBase.solve!(integ).t == want
-                theirs = SciMLBase.init(prob, Tsit5(); kw...)
+                theirs = SciMLBase.init(prob, Tsit5(); kw..., save_end)
                 SciMLBase.reinit!(theirs; saveat = [0.3])
                 @test SciMLBase.solve!(theirs).t == want
             end
@@ -3303,11 +3304,20 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             # Everything the caller can reach holds the residual as it was given.
             c = ScaledResidual(1.0)
             seen = Any[]
-            see(x) = (push!(seen, x.f.f.k); nothing)
+            see(x) = (push!(seen, SciMLBase.unwrapped_f(x.f.f)); nothing)
             given = problem(c)
             sol = SciMLBase.solve(given, alg)
             see(sol.prob)
-            @test sol.prob.f === given.f
+            r = zeros(2)
+            sol.prob.f(r, zeros(2), ones(2), given.p, 0.0)
+            @test r == [1.0, 1.0]
+            @test SciMLBase.unwrapped_f(sol.prob.f.f) === c
+            concrete = sol.prob
+            @test SciMLBase.solve(concrete, alg).prob.f === concrete.f
+            let given = problem(SciMLBase.DAEFunction{true, SciMLBase.FullSpecialize}(c))
+                sol = SciMLBase.solve(given, alg)
+                @test sol.prob.f === given.f
+            end
             integ = SciMLBase.init(given, alg)
             see(integ)
             @test integ.f === integ.sol.prob.f
@@ -3328,7 +3338,22 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             hooked = SciMLBase.DAEFunction(c; initialization_data = data)
             see(SciMLBase.solve(problem(hooked), alg).prob)
             @test length(seen) >= n + 3
-            @test all(==(1.0), seen)
+            @test all(x -> x === c && x.k == 1.0, seen)
+            c.k = 2.0
+            see(sol.prob)
+            @test last(seen) === c && last(seen).k == 2.0
+            c.k = 1.0
+            other = ScaledResidual(2.0)
+            n = length(seen)
+            other_sol = SciMLBase.solve(
+                problem(other), alg; callback = cb, initializealg = SciMLBase.NoInit(),
+            )
+            see(other_sol.prob)
+            @test length(seen) > n + 3
+            @test all(x -> x === other && x.k == 2.0, seen[(n + 1):end])
+            other_sol.prob.f(r, zeros(2), ones(2), given.p, 0.0)
+            @test r == [2.0, 2.0]
+            @test other_sol.u[end][1] < sol.u[end][1]
             remade = SciMLBase.solve(SciMLBase.remake(sol.prob; p = (1.0, "a")), alg)
             @test remade.t == sol.t && remade.u == sol.u
             @test SciMLBase.solve(deepcopy(sol.prob), alg).u == sol.u
@@ -17291,11 +17316,8 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
         if Sys.WORD_SIZE == 64 && !Sys.iswindows()
             dir = joinpath(@__DIR__, "mpi")
             julia = Base.julia_cmd()
-            root = dirname(@__DIR__)
-            # Pkg.test leaves the stdlib out of the load path.
-            setup = "push!(LOAD_PATH, \"@stdlib\"); using Pkg; " *
-                "Pkg.develop(path = $(repr(root))); Pkg.instantiate()"
-            run(`$julia --project=$dir -e $setup`)
+            # Use the same resolved MPI and PETSc in the launcher and every rank.
+            project = Base.active_project()
             # Two launches keep each under the hour below on slow runners. exit.jl leaves
             # integrators alive for the exit hooks, so it runs last in its launch.
             launches = (
@@ -17305,13 +17327,13 @@ const ALL_TESTS = Test.DefaultTestSet("PETScDiffEq.jl")
             )
             function rank_commands(np)
                 cmds = [
-                    `$julia --threads=$threads --project=$dir $(joinpath(dir, "all.jl")) $scripts`
+                    `$julia --threads=$threads --project=$project $(joinpath(dir, "all.jl")) $scripts`
                         for (threads, scripts) in launches
                 ]
                 if np == 2
                     prepend!(
                         cmds, [
-                            `$julia --threads=1 --project=$dir $(joinpath(dir, script))`
+                            `$julia --threads=1 --project=$project $(joinpath(dir, script))`
                                 for script in ("cold_start.jl", "cold_adjoint.jl")
                         ]
                     )
