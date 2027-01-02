@@ -2,6 +2,8 @@ using MPI, PETScDiffEq, SciMLBase, SparseArrays, Test
 using PETScDiffEq: PETSc, LibPETSc, PETScCompat, PETScAdjoint, AutoForwardDiff, reshape_local_array
 using SciMLBase: ODEProblem, ODEFunction, SplitODEProblem, solve
 
+Base.include(@__MODULE__, joinpath(@__DIR__, "..", "dmcompat.jl"))
+
 MPI.Init()
 const comm = MPI.COMM_WORLD
 const rank = MPI.Comm_rank(comm)
@@ -346,7 +348,7 @@ function wave_differenced(alg, tspan, times; h = 1.0e-5)
 end
 
 const GHOSTED = LibPETSc.DM_BOUNDARY_GHOSTED
-const da = PETSc.DMDA(pl, comm, (GHOSTED,), (N,), 1, 1; points_per_proc = (LibPETSc.PetscInt.(counts),))
+const da = test_dmda(pl, comm, (GHOSTED,), (N,), 1, 1; points_per_proc = (LibPETSc.PetscInt.(counts),))
 
 function dm_heat!(du, u, p, t)
     U, D = reshape_local_array(u, da), reshape_local_array(du, da)
@@ -392,7 +394,7 @@ with_dm(name; kw...) = Dict(
 const NX, NY = 5, 4
 const hx, hy = 1 / (NX + 1), 1 / (NY + 1)
 const P2 = [0.8, 1.5, 0.5, 0.3]
-plane(c, processors = (1, 1)) = PETSc.DMDA(
+plane(c, processors = (1, 1)) = test_dmda(
     pl, c, (GHOSTED, GHOSTED), (NX, NY), 2, 1, LibPETSc.DMDA_STENCIL_STAR; processors,
 )
 points(g) = CartesianIndices(

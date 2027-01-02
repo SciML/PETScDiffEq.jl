@@ -3,6 +3,8 @@ using PETScDiffEq: PETSc, LibPETSc, PETScCompat, AutoFiniteDiff, AutoForwardDiff
 using SciMLBase: SecondOrderODEProblem, DynamicalODEProblem, DynamicalODEFunction, ReturnCode,
     DiscreteCallback, ContinuousCallback, solve, step!, solve!, set_u!, reinit!, get_du
 
+Base.include(@__MODULE__, joinpath(@__DIR__, "..", "dmcompat.jl"))
+
 MPI.Init()
 const comm = MPI.COMM_WORLD
 const rank = MPI.Comm_rank(comm)
@@ -520,7 +522,7 @@ end
             ),
             "without a `jac`, PETScAdjoint",
         )
-        da = PETSc.DMDA(
+        da = test_dmda(
             pl, comm, (LibPETSc.DM_BOUNDARY_NONE,), (2N,), 1, 1;
             points_per_proc = (LibPETSc.PetscInt.(2 .* counts),),
         )

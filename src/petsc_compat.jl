@@ -6,6 +6,7 @@ using PETSc.LibPETSc: LibPETSc
 using MPI: MPI
 
 const V05 = pkgversion(PETSc) >= v"0.5.0-"
+const V06 = pkgversion(PETSc) >= v"0.6.0-"
 
 # PETSc.jl 0.5.4 adds `PetscVec(pl, ptr; own)`; 0.5.5 warns on any `VecPtr` call.
 @static if pkgversion(PETSc) >= v"0.5.4-"
