@@ -30,7 +30,10 @@ jobs:
       - uses: julia-actions/setup-julia@v3
         with:
           version: ${{ matrix.version }}
-      - uses: julia-actions/cache@v3
+      - uses: ./.github/actions/julia-depot
+        id: depot
+        with:
+          name: adjoint
       - name: "Instantiate test/adjoint"
         run: |
           julia --project=test/adjoint -e '
@@ -39,3 +42,10 @@ jobs:
             Pkg.instantiate()'
       - name: "Run the SciMLSensitivity tests"
         run: julia --project=test/adjoint test/adjoint/adjoint.jl
+      - name: Save the Julia depot
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && steps.depot.outputs.key != '' && steps.depot.outputs.cache-hit != 'true' }}
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ steps.depot.outputs.paths }}
+          key: ${{ steps.depot.outputs.key }}
